@@ -7027,12 +7027,21 @@ fn volfi_book_extended_b_independent_reference_seams() {
 #[cfg(feature = "volfi_book")]
 #[test]
 fn volfi_book_b17_final_independent_reference_seams() {
+    let emit_proof = std::env::var_os("VOLFI_PROOF").is_some();
     let mut covered = 0_usize;
     let mut failed = 0_usize;
     let mut max_rho = 0.0_f64;
     for &bits in REFERENCES {
         let [h, b, hi, lo, eta] = bits.map(f64::from_bits);
         if let Some(s) = implied_vol::volfi_book::chart_total_volatility_b17_final(h, b) {
+            if emit_proof {
+                println!(
+                    "VOLFI_PROOF|{:016x}|{:016x}|{:016x}",
+                    bits[0],
+                    bits[1],
+                    s.to_bits()
+                );
+            }
             let rho = (((s - hi) - lo).abs() / hi) / eta;
             assert!(s > 0.0 && s.is_finite() && rho.is_finite(), "h={h}, b={b}");
             covered += 1;

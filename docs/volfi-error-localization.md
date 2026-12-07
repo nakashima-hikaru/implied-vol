@@ -144,7 +144,15 @@ Do not compare absolute timings from different CI runners.
 - [495 archived-seam B17Final roots](https://github.com/nakashima-hikaru/implied-vol/actions/runs/42427344963/artifacts/13595987278)
 - [Conformal 17/18 row timing study](https://github.com/nakashima-hikaru/implied-vol/actions/runs/42427083307/artifacts/13596056783)
 
-## 5. Remaining proof obligations
+## 5. Precision certificate and remaining proof obligations
+
+The follow-up [B17Final proof and counterexample](volfi-b17-proof.md)
+rigorously encloses the roots and verifies `rho_J < 1` on these 1,327
+input/output rows. A separate 16,000-input scan proved ten violations
+in region A on the documented build. A whole-chart claim for this
+implementation is therefore false on that build; the obligations
+below describe work for a **corrected or restricted** variant, not a
+claim that the current chart is certifiable as shipped.
 
 The finite stress corpus is **not** a proof of `rho_J<1` on the
 whole chart. In particular, passing 1,327 inputs cannot justify

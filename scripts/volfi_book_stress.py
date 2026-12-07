@@ -105,21 +105,50 @@ def cases():
             yield h, a, "B_random"
 
 
+def challenge_cases():
+    """A separate seeded falsification scan biased toward upper chart edges."""
+    rng = random.Random(20261207)
+    for i in range(16000):
+        if i % 2:
+            a = math.exp(rng.uniform(math.log(0.01), math.log(2*math.pi - 0.002)))
+            hcap = 0.35 * a
+            label = "A_challenge"
+        else:
+            a = math.exp(rng.uniform(math.log(2*math.pi + 0.002), math.log(680)))
+            hcap = min(4.0, 0.16*a + 0.85)
+            label = "B_challenge"
+        h = hcap * (1 - rng.random()**4 * 0.99) * 0.999999
+        yield h, a, label
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--prices-only", action="store_true",
+                        help="emit exact input bits only, without approximate roots")
+    parser.add_argument("--challenge-prices", action="store_true",
+                        help="emit a separate 16,000-pair falsification scan")
     args = parser.parse_args()
+    prices_only = args.prices_only or args.challenge_prices
+    inputs = challenge_cases() if args.challenge_prices else cases()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     written = 0
     skipped = 0
     with args.output.open("w") as out:
-        out.write("# h_bits b_bits root_hi_bits root_lo_bits eta_bits input_region\n")
-        for h_double, a_double, label in cases():
+        if prices_only:
+            out.write("# h_bits b_bits\n")
+        else:
+            out.write("# h_bits b_bits root_hi_bits root_lo_bits eta_bits input_region\n")
+        for h_double, a_double, label in inputs:
             h, a = mp.mpf(h_double), mp.mpf(a_double)
             exact_b = mp.expm1(h) / mp.expm1(a) * mp.exp(-h/2)
             b_double = float(exact_b)
             if not (math.isfinite(b_double) and b_double >= float.fromhex("0x1p-1022")):
                 skipped += 1
+                continue
+            if prices_only:
+                out.write(f"{bits(h_double)} {bits(b_double)}\n")
+                written += 1
                 continue
             b = mp.mpf(b_double)
             root = invert(h, b)
@@ -132,8 +161,8 @@ def main():
                                 bits(root_lo), bits(eta), label]) + "\n")
             written += 1
     print(f"MPMATH_REFERENCE|generated={written}|skipped={skipped}|dps={mp.mp.dps}")
-    if written < 750:
-        raise ValueError("too few independent stress roots")
+    if written != (16000 if args.challenge_prices else 832):
+        raise ValueError("unexpected number of inputs")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,35 @@ fn from_bits(s: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(s, 16).expect("binary64 hexadecimal bits"))
 }
 
+fn emit_proof_rows() {
+    for line in io::stdin().lock().lines() {
+        let line = line.expect("read proof input");
+        let fields: Vec<_> = line.split_ascii_whitespace().collect();
+        if fields.is_empty() || fields[0].starts_with('#') {
+            continue;
+        }
+        assert!(
+            fields.len() == 2 || fields.len() == 6,
+            "expected a price pair or a stress fixture row: {line}"
+        );
+        let h = from_bits(fields[0]);
+        let b = from_bits(fields[1]);
+        let s = volfi_book::chart_total_volatility_b17_final(h, b)
+            .expect("proof input must enter the direct chart");
+        println!(
+            "VOLFI_PROOF|{:016x}|{:016x}|{:016x}",
+            h.to_bits(),
+            b.to_bits(),
+            s.to_bits()
+        );
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--proof-tsv") {
+        emit_proof_rows();
+        return;
+    }
     let mut total = 0_usize;
     let mut stats: [Stats; 8] = std::array::from_fn(|_| Stats::default());
     for line in io::stdin().lock().lines() {
