@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 mod central;
 mod constants;
+mod density;
 mod direct_d;
 #[cfg(test)]
 mod finish_optimization_tests;
@@ -252,19 +253,7 @@ fn finish_kernel(a: f64, b: f64, s: f64) -> f64 {
         return f64::NAN;
     }
     let exponent = scale_negative_half(add(hh, tt));
-    let ev = exponent.hi.exp();
-    // Since the other high factor is exactly one and ev is finite and
-    // positive, the generic twofold product reduces to this TwoSum.
-    // Its coefficient rounding matches the old FMA with a zero addend.
-    let exp_pair = renormalize(ev, ev * exponent.lo);
-    let v = mul(
-        exp_pair,
-        Pair::new(
-            f64::from_bits(0x3fd9884533d43651),
-            -f64::from_bits(0x3c7cbc0d30ebfd15),
-        ),
-    );
-    let sv = scale(v, s);
+    let sv = density::scaled_vega(exponent, s);
     let residual = (fma(-sv.hi, D.hi, b) - sv.hi * D.lo) - sv.lo * D.hi;
     let n = residual / sv.hi;
     let H2 = hh.hi - tt.hi;
@@ -608,16 +597,9 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
     // For validated 0.5<=a<=10, ln(2)>0.5 gives exp(-a/2)>=2^-a
     // >=2^-ceil(a). The normal dyadic floor is constructed exactly.
     if a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
-        let cap = (-a / 2.0).exp();
-        if b > 0.5 * cap {
-            let (s, terminal) = fma_kernel!(upper::wide_upper(a, b, cap));
-            if terminal || positive(s) {
-                return s;
-            }
-            let s = upper::shared(a, b, cap);
-            if positive(s) {
-                return s;
-            }
+        let (s, terminal) = fma_kernel!(upper::wide_upper(a, b));
+        if terminal || positive(s) {
+            return s;
         }
     }
     if a <= 1.6 && fma(0.5, a, b) <= f64::from_bits(0x3fe9884533d43651) {
@@ -684,6 +666,8 @@ mod tests {
     #[test]
     fn archived_cpp_branch_fixtures() {
         // Unchanged branches retain the archived C++/AVX2 regression anchors.
+        // The upper inputs (0.2, 0.7) and (0.5, last beta) now match
+        // the independent erfc roots in tests/experimental_market.rs.
         // The optimized central input is checked against an independent root below.
         let cases: &[(u64, u64, u64)] = &[
             (0x0000000000000000, 0x3fb999999999999a, 0x3fd015abc78e92d1),
@@ -695,9 +679,9 @@ mod tests {
             (0x3ff0000000000000, 0x3ddb7cdfd9d7bdbb, 0x3fc61cc36e0fd08a),
             (0x3fb999999999999a, 0x3fd3333333333333, 0x3fecd3902c5566af),
             (0x4000000000000000, 0x3f847ae147ae147b, 0x3ff0b6994bd2a0ab),
-            (0x3fc999999999999a, 0x3fe6666666666666, 0x400444dcaef09557),
+            (0x3fc999999999999a, 0x3fe6666666666666, 0x400444dcaef09558),
             (0x4000000000000000, 0x3fd6666666666666, 0x4012bb1c928d54ff),
-            (0x3fe0000000000000, 0x3fe8ebef9eac820a, 0x40309ba6b580a27b),
+            (0x3fe0000000000000, 0x3fe8ebef9eac820a, 0x40309b8b6eccb48c),
         ];
         for &(a, b, want) in cases {
             assert_eq!(

@@ -42,6 +42,41 @@ const NORMAL: &[[u64; 3]] = &[
     [0x4059000000000000, 0x000fffffffffffff, 0x40056040257703ff],
 ];
 
+#[rustfmt::skip]
+const NEAR_CAP: &[[u64; 3]] = &[
+    [0x3fc999999999999a, 0x3fe6666666666666, 0x400444dcaef09558],
+    [0x3fe0000000000000, 0x3fe8ebef9eac820a, 0x40309b8b6eccb48c],
+    [0x3fdd8a9ce1d9e62b, 0x3fe9636cbb51a442, 0x401bc4ddf9bb1464],
+    [0x3fdd9815a5427167, 0x3fe964fd2dc65d63, 0x402b02e4473ccc3e],
+    [0x4005e8a08bbfe4d4, 0x3fd0437769465df8, 0x401df9b728c6be6e],
+    [0x3ff4a05a2299812b, 0x3fe0cbddac46ccea, 0x402b41e0545b6c50],
+];
+
+#[rustfmt::skip]
+const LAST_QUOTE: &[[u64; 3]] = &[
+    [0x3fdfb2a1987086f2, 0x3fe8fb047ca0b1d7, 0x403110571a14f373],
+    [0x3fd677ae481e2983, 0x3fead934ccd64cfa, 0x403158bad5ac13d8],
+    [0x40003a0012e20521, 0x3fd73696f97cc752, 0x403135c8143a69a7],
+    [0x401e7263dc52c7c4, 0x3f96c6217d8b56e7, 0x4032314c85c84f66],
+    [0x402202a7c920bf56, 0x3f86b13acba91c75, 0x4032eb93f11edb75],
+];
+
+#[rustfmt::skip]
+const ADJACENT_MARKET: &[[u64; 5]] = &[
+    [0x1c4ec8134852ca9d, 0x1cc8140579e997bc, 0x1c2b16775e5d5624, 0x400695dc24a0e7f6, 0x400695dc24a0e7f6],
+    [0x48ff592131d2e98b, 0x4939eb56edd083e5, 0x48db961d3615c344, 0x3fff2503b06aec84, 0x3fff2503b06aec84],
+    [0x5cbad521bd75764c, 0x5d2016919e2755c4, 0x5caad521bd75764d, 0x400a15377f5ae701, 0x400a15377f5ae701],
+    [0x54595bd494d24cc5, 0x546df7976459871b, 0x545304df6f9db993, 0x40061362396ea6d1, 0x40061362396ea6d3],
+    [0x256a7d39b0008901, 0x2582f3a967d14c01, 0x2563ddeb440066c0, 0x4006c9df0de76199, 0x4006c9df0de7619b],
+    [0x5d9e93fc6274930d, 0x5dfcb59139777c19, 0x5d96eefd49d76e49, 0x400faa5cfc3c1f16, 0x400faa5cfc3c1f17],
+];
+
+#[rustfmt::skip]
+const ADJACENT_NORMAL: &[[u64; 4]] = &[
+    [0x401532c250192db0, 0x3f8fd6e7334314bf, 0x400695dc24a0e7f6, 0x400695dc24a0e7f7],
+    [0x4004a8cc347803d5, 0x3faef81003dd4107, 0x3fff2503b06aec84, 0x3fff2503b06aec85],
+];
+
 fn market(f: f64, k: f64, p: f64, t: f64, call: bool) -> Option<f64> {
     ImpliedBlackVolatility::builder()
         .forward(f)
@@ -114,8 +149,13 @@ fn adjacent_market_prices_across_the_join_and_cap() {
         (20., 9.),
         (1., 0.3),
     ] {
-        let join = f - 0.25 * f.min(k);
-        for (end, count) in [(join.to_bits() + 32, 64), (f.to_bits() - 1, 32)] {
+        let half = f - 0.5 * f.min(k);
+        let quarter = f - 0.25 * f.min(k);
+        for (end, count) in [
+            (half.to_bits() + 32, 64),
+            (quarter.to_bits() + 32, 64),
+            (f.to_bits() - 1, 32),
+        ] {
             let mut prev = 0.;
             for i in end - count..=end {
                 let p = f64::from_bits(i);
@@ -143,5 +183,58 @@ fn rounded_intrinsic_and_expiry_still_define_zero() {
         if p > 0. {
             assert_eq!(market(f, k, p.next_down(), 1., true), None);
         }
+    }
+}
+
+#[test]
+fn adjacent_central_and_join_quotes_do_not_reverse() {
+    // At fixed a the normalized equation is strictly increasing. The
+    // closest binary64 roots of the two archived pairs differ by one bit.
+    for &[a, beta, lo, hi] in ADJACENT_NORMAL {
+        let a = f64::from_bits(a);
+        for (b, root) in [(beta, lo), (beta + 1, hi)] {
+            let b = f64::from_bits(b);
+            let got = normalized(a, b).expect("interior normalized quote");
+            assert_eq!(normalized(-a, b), Some(got));
+            assert_eq!(got.to_bits(), root);
+        }
+    }
+    // Market coordinates can round differently. Check their own roots and
+    // require nondecreasing values, not strict improvement at every tick.
+    for &[f, k, price, lo, hi] in ADJACENT_MARKET {
+        let (f, k) = (f64::from_bits(f), f64::from_bits(k));
+        let mut previous = 0.0;
+        for (p, root) in [(price, lo), (price + 1, hi)] {
+            let p = f64::from_bits(p);
+            let got = market(f, k, p, 1., true).expect("interior call");
+            assert_eq!(market(k, f, p, 1., false), Some(got));
+            assert!(
+                got.to_bits().abs_diff(root) <= 1,
+                "f={f:e}, k={k:e}, p={p:e}"
+            );
+            assert!(
+                got >= previous,
+                "f={f:e}, k={k:e}, p={p:e}: {previous:e} -> {got:e}"
+            );
+            previous = got;
+        }
+    }
+}
+
+#[test]
+fn normalized_quotes_retain_the_gap_at_the_last_bit() {
+    for row in NEAR_CAP.iter().chain(LAST_QUOTE) {
+        let [a, b, root] = row.map(f64::from_bits);
+        let s = normalized(a, b).expect("strictly below mathematical cap");
+        assert_eq!(normalized(-a, b), Some(s));
+        assert!(
+            s.to_bits().abs_diff(root.to_bits()) <= 1,
+            "a={a:e}, b={b:e}: {s:e} vs {root:e}"
+        );
+    }
+    for row in LAST_QUOTE {
+        let [a, b, _] = row.map(f64::from_bits);
+        assert_eq!(normalized(a, b.next_up()), None);
+        assert!(normalized(a, b.next_down()).unwrap() < normalized(a, b).unwrap());
     }
 }

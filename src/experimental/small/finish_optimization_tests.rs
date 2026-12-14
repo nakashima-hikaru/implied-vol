@@ -1,7 +1,8 @@
 //! Exact-bit regression tests for the power-of-two/scalar DD specializations.
 //!
-//! The test reference freezes the old common finish expression, so it also
-//! guards the original FMA operation order independently of result tolerance.
+//! The test reference uses generic twofold products around the same
+//! Gaussian approximation. Exact bit comparisons isolate the scalar
+//! specializations; the density itself is checked separately.
 use super::{
     Pair, add, finish, fma, forward_D, mul, scale as new_scale, scale_negative_half, square_scalar,
 };
@@ -27,15 +28,8 @@ fn frozen_finish(a: f64, b: f64, s: f64) -> f64 {
         return f64::NAN;
     }
     let exponent = old_scale(add(hh, tt), -0.5);
-    let ev = exponent.hi.exp();
-    let v = mul(
-        mul(Pair::from(ev), Pair::new(1.0, exponent.lo)),
-        Pair::new(
-            f64::from_bits(0x3fd9884533d43651),
-            -f64::from_bits(0x3c7cbc0d30ebfd15),
-        ),
-    );
-    let sv = old_scale(v, s);
+    let (v, exp2) = super::density::parts(exponent);
+    let sv = old_scale(v, s * exp2);
     let residual = (fma(-sv.hi, d.hi, b) - sv.hi * d.lo) - sv.lo * d.hi;
     let n = residual / sv.hi;
     let h2 = hh.hi - tt.hi;

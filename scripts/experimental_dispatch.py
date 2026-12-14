@@ -7,6 +7,8 @@ certificate. Hardware and baseline must both implement fused mul_add.
 """
 from hashlib import sha256
 
+from verify_experimental_density import verify as verify_density
+
 INLINE = '''#[cfg_attr(
     all(target_arch = "x86_64", not(target_feature = "fma")),
     inline(always)
@@ -73,7 +75,7 @@ def restore_small(source):
 
 
 def verify_runtime_fma(root):
-    """Also cover the macro definition and the two files outside small.rs."""
+    """Bind the dispatch, direct-D and (separately) the new upper arithmetic."""
     module = root.with_suffix('.rs').read_text()
     start = module.index('#[cfg(all(target_arch = "x86_64"')
     macros = module[start:module.index('mod lanes;')]
@@ -87,14 +89,9 @@ def verify_runtime_fma(root):
         raise ValueError("unreviewed changes in the paired backend")
 
     direct = restore_inline((root/'small/direct_d.rs').read_text(), ('base', 'odd_series'))
-    upper = restore_inline((root/'small/upper.rs').read_text(),
-                           ('gap_fast', 'from_probability', 'from_delta', 'mills_sum_fast',
-                            'compact_mills_sum', 'finish_upper'), ('small_upper', 'wide_upper'))
-    upper = unwrap(upper, 'market_upper', 'a: f64, gap: f64, cap: f64', 'a, gap, cap', 'pub(super) ')
-    # Whole files immediately before dispatch, including all selection guards.
-    for source, expected in [
-        (direct, '5c6ed74a6f1b619506f46299fbf0c100057a8988cd7c4effc23c485ebd65a712'),
-        (upper, '66d74c4454da378eb4d7bb588d80576ce99dcc0ff61f9ea19da21b3fb62f02c6'),
-    ]:
-        if sha256(source.encode()).hexdigest() != expected:
-            raise ValueError("non-dispatch change in direct-D or upper kernel")
+    if sha256(direct.encode()).hexdigest() != (
+            '5c6ed74a6f1b619506f46299fbf0c100057a8988cd7c4effc23c485ebd65a712'):
+        raise ValueError("non-dispatch change in direct-D")
+    # Upper is no longer a dispatch-only change. Bind its entire new source,
+    # including the wrappers, rather than claim the old upper equivalence.
+    return verify_density(root)

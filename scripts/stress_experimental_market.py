@@ -123,12 +123,15 @@ def call(exe, rows):
     return values
 
 
-def adjacent_prices(programs, n, require_identical):
+def adjacent_prices(programs, n, require_identical, audit_density=False):
     # Positive IEEE values sort by bit pattern. Track reversals separately
     # from domain failures: a formerly nonfinite output is not a monotone tie.
     r = random.Random(33)
-    for name, scale in [("join", .75), ("central", .22), ("upper", .8),
-                        ("underflow", TINY), ("cap", 1.), ("wide-midpoint", .5)]:
+    regions = [("join", .75), ("central", .22), ("upper", .8),
+               ("underflow", TINY), ("cap", 1.), ("wide-midpoint", .5)]
+    if audit_density:
+        regions.append(("market-half", .5))  # Keep the original six streams intact.
+    for name, scale in regions:
         rows = []
         for _ in range(n):
             f = math.exp(r.uniform(-4 if name == "underflow" else -690, 650))
@@ -157,13 +160,70 @@ def adjacent_prices(programs, n, require_identical):
             print(name, tag, len(rows), "reversals", len(drops), "worst ULP", max(drops, default=0))
 
 
-def compare(name, rows, programs, subset, require_identical):
+def audit_roots(name, rows, old, new):
+    """Use one independently bracketed root for each old/new pair."""
+    errors = [[], []]
+    with mp.workdps(65):
+        for row, x, y in zip(rows, old, new):
+            exact = reference(row, y)
+            for dst, val in zip(errors, (x, y)):
+                dst.append(float(abs(exact-val)/math.ulp(float(exact))))
+    if rows:
+        def summary(v):
+            return "/".join(f"{x:.6g}" for x in (sum(v)/len(v), sorted(v)[int(.99*len(v))], max(v)))
+        print(name, len(rows), "mean/p99/max ULP", summary(errors[0]), "->", summary(errors[1]),
+              flush=True)
+        if name.startswith("normalized["):
+            # Regression threshold on the specified cap probes only. This
+            # absolute-ULP test is not the conditioning-adjusted rho_J.
+            assert max(errors[1]) <= 1.0, (name, max(errors[1]))
+
+
+def density_cases(n):
+    # Uniform log-moneyness on either side of the a=0.5 upper split.
+    # Form interior quotes with an unrounded cap; the last admissible
+    # beta can be either rounded_exp or rounded_exp.next_down().
+    rng = random.Random(447345)
+    for lo, hi in [(0.02, 0.5), (0.5, 10.)]:
+        with mp.workdps(125):
+            for band in ("mid", 10, 22, 35, 48, 53, "last"):
+                rows = []
+                for _ in range(n):
+                    a = rng.uniform(lo, hi)
+                    cap = mp.exp(-mp.mpf(a)/2)
+                    if band == "mid":
+                        b = float(cap*rng.uniform(.51, .9))
+                    elif band == "last":
+                        b = float(cap)
+                    else:
+                        b = float(cap*(1-mp.power(2, -band)*rng.uniform(.6, 1.4)))
+                    if b >= cap:
+                        b = math.nextafter(b, 0.)
+                    rows.append((a, b))
+                yield f"normalized[{lo},{hi}]-gap-{band}", rows
+
+    # Probe the new exact-gap join, the old join and an independent mix.
+    # These are original market inputs, not renormalized beta references.
+    for name, scale in [("half", .5), ("three-quarters", .75), ("mixed", None)]:
+        rows = []
+        for _ in range(n):
+            f = math.exp(rng.uniform(-660, 660))
+            k = f*math.exp(rng.uniform(.01, 10.))
+            rows.append((f, k, f*(scale or rng.uniform(.001, .999)), 1.))
+        yield "market-"+name, rows
+
+
+def compare(name, rows, programs, subset, require_identical, audit_density=False):
     old, new = (call(exe, rows) for exe in programs)
     counts = [[sum(math.isnan(x) for x in v), sum(math.isinf(x) for x in v),
                v.count(0.)] for v in (old, new)]
     changes = sum(x != y for x, y in zip(old, new))
     assert all(x > 0 and math.isfinite(x) for x in new), (name, counts)
-    if require_identical or name in {"core", "large", "central", "micro"}:
+    if audit_density and name in {"core", "central", "micro"}:
+        changed = [(row, x, y) for row, x, y in zip(rows, old, new) if x != y]
+        if changed:
+            audit_roots(name+"-changed", *zip(*changed))
+    elif require_identical or name in {"core", "large", "central", "micro"}:
         assert changes == 0, (name, changes)
     candidate_roots = call(programs[1], subset)
     if require_identical:
@@ -184,8 +244,11 @@ def main():
     parser.add_argument("--samples", type=int, default=30000)
     parser.add_argument("--roots", type=int, default=200)
     parser.add_argument("--neighbors", type=int, default=0, help="extra adjacent-price groups per seam")
-    parser.add_argument("--require-identical", action="store_true",
-                        help="require identical positive finite outputs on all grids, including adjacent quotes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--audit-density", action="store_true",
+                      help="audit changed controls, normalized cap branches and market joins")
+    mode.add_argument("--require-identical", action="store_true",
+                      help="require identical positive finite outputs on all grids, including adjacent quotes")
     args = parser.parse_args()
     if not __debug__ or not 0 < args.roots <= args.samples:
         parser.error("enable assertions and require 0 < roots <= samples")
@@ -197,9 +260,14 @@ def main():
         print("case size base[nan,inf,zero] candidate[nan,inf,zero] changed max_root_ulp")
         for (name, rows), (subset_name, subset) in zip(quotes(args.samples), quotes(args.roots)):
             assert name == subset_name
-            compare(name, rows, programs, subset, args.require_identical)
+            compare(name, rows, programs, subset, args.require_identical, args.audit_density)
+        if args.audit_density:
+            for name, rows in density_cases(args.roots):
+                old, new = (call(exe, rows) for exe in programs)
+                assert all(x > 0 and math.isfinite(x) for x in new), name
+                audit_roots(name, rows, old, new)
         if args.neighbors:
-            adjacent_prices(programs, args.neighbors, args.require_identical)
+            adjacent_prices(programs, args.neighbors, args.require_identical, args.audit_density)
 
 
 if __name__ == "__main__":

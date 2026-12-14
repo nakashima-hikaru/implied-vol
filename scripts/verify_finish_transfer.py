@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check exact binary64 transfer obligations for optimized small::finish.
+"""Check scalar transfer obligations and the new Gaussian error ledger.
 
 The mathematical argument is conditional on the inherited source-bound
 s0>2^-350, 0<=h<=8, 0<t<5.5 and normalized DD Pair contracts.
@@ -211,7 +211,7 @@ def main():
     args=parser.parse_args()
     if not 0 < args.samples <= 1_000_000:
         parser.error("sample count must be in 1..1000000")
-    verify_runtime_fma(args.source.parent)
+    density=verify_runtime_fma(args.source.parent)
     source=args.source.read_text()
     got=git_blob_sha(restore_source(source).encode())
     assert got==PINNED_SMALL_GIT_BLOB, "source bridge no longer matches pinned main"
@@ -225,13 +225,15 @@ def main():
     envelopes=check_exact_envelopes()
     finite=run_checks(args.samples)
     report={
-        "status":"conditional IEEE equivalence ledger and finite bit checks passed",
+        "status":"scalar IEEE checks and local Gaussian error ledger passed",
+        "density":density,
         "pinned_baseline_blob":got,
         "exact_envelopes":envelopes,
         "finite_checks":finite,
         "fast_two_sum_dominance":check_dominance(args.source.parent),
-        "proof_scope":"theorem transfer under inherited normalized-DD and finite seed assumptions",
+        "proof_scope":"scalar equivalences and local density bounds under inherited assumptions",
         "not_claimed":[
+            "bitwise equivalence of the new density or a new inverse certificate",
             "exhaustive binary64 enumeration",
             "SMT proof of all helper expressions",
             "freshly executed archived continuous proof (requires external reference archive)",

@@ -21,8 +21,15 @@ pub(crate) fn invert(price: f64, f: f64, k: f64, t: f64, cap: f64, intrinsic: f6
         price - intrinsic
     };
     let a = -negative_abs_log_moneyness(f, k);
-    // In the top quarter all market gaps are exact by Sterbenz.
-    let boundary = 0.25 * m;
+    // Above half the cap the market gap is exact by Sterbenz. The
+    // wide-moneyness table accepts the whole interval d <= 1/2; for
+    // smaller a retain the original normal-quantile guard d <= 1/4.
+    let limit = if a > 0.5 && m >= 2.0 * f64::MIN_POSITIVE {
+        0.5
+    } else {
+        0.25
+    };
+    let boundary = limit * m;
     let s = if a > 10.0 || (m < f64::MIN_POSITIVE && gap < tv) {
         // Work in units of the OTM price cap m; no sqrt(F*K) here.
         large::market(a, tv, gap, m)
@@ -46,7 +53,7 @@ pub(crate) fn invert(price: f64, f: f64, k: f64, t: f64, cap: f64, intrinsic: f6
             large::market(a, tv, gap, m)
         } else {
             let total = small::solve(a, b);
-            if total.is_finite() && gap <= m * (0.25 + 16.0 * f64::EPSILON) {
+            if total.is_finite() && gap <= m * (limit + 16.0 * f64::EPSILON) {
                 // Rounded beta can place a quote just below the switch
                 // above its exact boundary. Limit the lower-side result
                 // to the seam value only in this thin rounding band.

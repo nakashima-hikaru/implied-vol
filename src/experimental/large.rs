@@ -872,6 +872,18 @@ fn fixed_scaled_cap(a: f64, bs: f64, k: i32) -> Option<(DD, DD)> {
     Some((grid_dd(c.sub(b)), grid_dd(c)))
 }
 
+/// Recover an unscaled last-price gap with the same 248-bit integer
+/// arithmetic as the large-price route. Here k=0, so reduced_grid(a, 0)
+/// is exactly a/2, and the Taylor argument is at most 5/32. The caller
+/// restricts the gap to normal values well above the 2^-196 grid input floor.
+#[cold]
+pub(super) fn fixed_gap(a: f64, b: f64) -> Option<f64> {
+    if !(a >= f64::from_bits(0x3d70000000000000) && a <= 10.0 && b >= 0.00390625 && b <= 1.0) {
+        return None;
+    }
+    fixed_scaled_cap(a, b, 0).map(|(g, _)| g.hi)
+}
+
 /// The shared v40 fixed-cap route. Status values preserve the source enum:
 /// positive=0, negative=1, unresolved=2, outside_window=3, bad_input=4.
 pub(crate) fn resolve_cap(a: f64, b: f64) -> (u32, f64) {
