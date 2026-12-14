@@ -142,7 +142,7 @@ infinity or zero on a quote with a finite, representable positive root.
 | Core, wide, central and microscopic normalized controls | 120,000 | 0 | 0 |
 
 All 120,000 normalized controls retained identical output bits. On a
-separately generated 200 roots per group, the largest observed absolute
+separately generated 200 roots per group (one-year expiry for market quotes), the largest observed absolute
 errors in units of the nearest root's binary64 spacing were **1.585**
 for market quotes and **0.875** for normalized inputs (rounded up).
 This check uses an independent high-precision erfc equation with a sign
@@ -164,6 +164,59 @@ python3 scripts/verify_finish_transfer.py --samples 80000
 python3 scripts/generate_experimental_market.py
 python3 scripts/stress_experimental_market.py --base ../iv-base --neighbors 22000
 ```
+
+### Arithmetic policy in a source checkout
+
+The original checkout forced LLVM `-fp-contract=fast` on x86-64 Linux,
+AArch64 Linux and Apple Silicon. This can silently fuse a multiplication
+and addition that the algorithm needs to round separately. Remove the
+checkout override rather than weakening the source-bit and fallback tests.
+Experimental still requests fused rounding explicitly via scalar
+`f64::mul_add` and SIMD `mul_add_precise`, independent of the crate's
+`fma` feature. The latter still controls optional fusion in the shared
+kernels. Neither the default solver selection nor the C++ benchmark flags
+change. This checkout setting affects other kernels built from the same
+directory too; their last bits can change where the old compiler flag
+contracted an ordinary expression.
+
+On the same source and x86-64 host as the timing below, toggle only the
+previous Cargo configuration. Counts include doctests in release mode.
+Portable means no CPU-specific flags; native enables hardware FMA with
+a Cargo **target configuration**, leaving the checkout options in force.
+
+| Target | Features | Previous checkout | Without forced contraction |
+|---|---|---:|---:|
+| portable | default | 87/87 | 87/87 |
+| portable | experimental | 128/128 | 128/128 |
+| portable | experimental,fma | 128/128 | 128/128 |
+| native | default | 86/87 | 87/87 |
+| native | experimental | 125/128 | 128/128 |
+| native | experimental,fma | 126/128 | 128/128 |
+
+The two Experimental failures were a low-component signed-zero mismatch
+and the microscopic LBR fallback regression (`rho_J=10.00117` instead of
+below one). With the shared `fma` feature disabled, the solver provider
+test also differed by one ULP. All three already reproduce on the
+pre-change main branch. This is a local x86-64 result, not an ARM test.
+
+```sh
+# Old policy only for the negative control. Both commands use the same code.
+unset RUSTFLAGS
+previous=$(mktemp)
+git show 9c7d17e:.cargo/config.toml > "$previous"
+native='target.x86_64-unknown-linux-gnu.rustflags=["-C","target-cpu=native","-C","target-feature=+fma"]'
+cargo --config "$previous" --config "$native" test --release --locked --features experimental --no-fail-fast
+cargo --config "$native" test --release --locked --features experimental --no-fail-fast
+# Omit --config "$native" for the portable pair.
+```
+
+CI's test commands and the timing below set `RUSTFLAGS` explicitly.
+That replaces (rather than appends to) Cargo's target rustflags, so
+those checks alone did not expose the checkout issue. Rebuilding the
+timed candidate with the same explicit flags after the configuration
+change produced a byte-identical benchmark executable. Explicitly adding
+`-fp-contract=fast` back in one's own build still violates the arithmetic
+assumptions.
 
 ### Timing
 
