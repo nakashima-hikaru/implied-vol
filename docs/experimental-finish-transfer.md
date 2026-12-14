@@ -1,10 +1,53 @@
 # Transfer of the Experimental common-finish rounding certificate
 
-**Date:** 2026-11-08. **Scope:** Conditional `small::finish`
-small/core/wing branches of the existing `Experimental` solver.
-This is a source-level IEEE-754 analysis of the accepted branches,
-**not** a new unconditional precision certificate for all possible
-binary64 inputs or all underlying libm implementations.
+**Scope.** Sections 1–8 document the scalar-only transfer for PR #15,
+before the Gaussian factor changed. The scalar helper identities still
+apply. The exponential identity in §5 and the whole-finish equivalence in
+§6 **do not** transfer across the later change. In particular the current
+`rho_J` budget cannot be inferred by replaying the old certificate.
+
+## Current Gaussian factor
+
+Let `u=2^-53`, `x=x.hi+x.lo`, `-128<=x.hi<=0`, `|x.lo|<=2^-36` and
+`2^-350<=s<=11`. Assume round-to-nearest-even, gradual underflow, explicit
+fused multiply-add, no reassociation, and the inherited twofold product and
+normalization contracts. Relative to the **given** exponent and scale,
+`density::scaled_vega` represents `s exp(x)/sqrt(2 pi)` with relative
+error below `0.033500 u`. The argument is local: it does not include the
+error in constructing `x`, any Mills approximation or the inverse update.
+
+* With `d=log(2)/64`, one fused operation rounds `x.hi*RN(1/d)` to an
+  integer `k` by adding `1.5*2^52` in the unit-spacing binade. Its bottom
+  word gives signed `k`; write `k=64q+j`, `0<=j<64`. Here `|k|<12000`;
+  `q>=-188` makes the power-of-two scaling exact on the stated domain.
+* Subtract split `k*d` from the input pair. The residual magnitude is
+  below 0.0055. Evaluate the degree-six Taylor polynomial of `expm1`
+  without a rounded leading one. Besides operation rounding the ledger
+  charges `r^7/(7! (1-r))` for `r=0.0055` and the omitted product of
+  the table's low word with `expm1`. The tabulated high word is multiplied
+  with TwoProd, the low via FMA, then renormalized.
+* `scripts/verify_experimental_density.py` bounds pi by consecutive Machin
+  sums, checks every grid entry by an exact 64th-power inequality and
+  bounds log(2) by the series for twice atanh(1/3). It propagates absolute
+  errors in evaluation order using rational arithmetic. It includes the
+  extra split `sqrt(2 pi)` factor in `density::cap`. For the existing integer
+  cap recurrence at shift zero, the same script bounds the error by
+  3,672 units of `2^-248`, inside the 8,192-unit safety radius, **before**
+  conversion of the gap to floating point.
+* In `gap_ratio`, write the gap as `X+x`, cap as `Y+y` and
+  `q=RN(X/Y)`. Two FMAs form `X-qY` and `x-qy`. Add and divide by
+  `Y`, retaining that correction alongside `q`. For `2^-350<=X<=1`,
+  `1/256<=Y<=2`, `|x|<=4uX`, `|y|<=4uY`, the sum of the two unrounded
+  residual magnitudes is at most `(9+4u)uX`. Charging the FMA, addition,
+  division and `Y` vs. `Y+y` denominator errors gives relative error
+  below `64u²` in the **represented pair** for the supplied inputs. The
+  final upper density uses FastTwoSum before scaling by a power of two:
+  the low component is bounded by the leading word times 0.006.
+* The source check pins the new density, upper arithmetic and integer cap
+  separately. Restoring the archived source is a provenance check, not a
+  proof of bit equivalence. A new end-to-end bound would still need to
+  propagate this changed arithmetic through each affected path and guard.
+  See the [independent root checks](experimental-market.md#compensated-density-and-last-quotes).
 
 ## Baseline and source binding
 
@@ -12,8 +55,8 @@ binary64 inputs or all underlying libm implementations.
 - Exact original `src/experimental/small.rs` blob:
   `6a6c5e55719c64de2134d8803482a892c02eb638`.
 - Candidate: [PR #15](https://github.com/nakashima-hikaru/implied-vol/pull/15).
-- `scripts/verify_finish_scalar_bridge.py` recognizes only five
-  enumerated helper/finish changes, reverses all of them, and checks
+- `scripts/verify_finish_scalar_bridge.py` recognizes only
+  enumerated source changes, reverses them, and checks
   the restored **complete source** against that exact Git blob.
 - `scripts/verify_finish_transfer.py` checks exact rational
   bounds for the imported proof domain, then exercises a deterministic
@@ -178,7 +221,7 @@ This lemma relies on `A` being normalized, as
 provided by the existing `add` routine and its
 original accepted-domain rounding contract.
 
-## 5. Doubled denominator and unit-high exponential factor
+## 5. Doubled denominator and unit-high exponential factor (scalar-only stage)
 
 The `t=Pair::from(s0/2)` value has **zero low
 component**. For the finite accepted `t`,
@@ -196,10 +239,10 @@ is exactly the same as the new
 The resulting pair feeds the **unchanged** subsequent
 `1/sqrt(2pi)` factor and Black-price residual.
 
-No new approximation to `exp`, `log`, Vega or
-the Black price has been introduced.
+That scalar-only stage introduced no new approximation to `exp`, `log`,
+Vega or the Black price.
 
-## 6. Transfer of the normalized Black error bound
+## 6. Transfer of the normalized Black error bound (scalar-only stage)
 
 Let `F_old(a,b)` and `F_new(a,b)` denote the
 **complete binary64 solvers** on a common inherited
@@ -225,7 +268,7 @@ rho_J = |s_computed/s_true - 1| /
         (2^-52 * (1 + b/(s_true*V_true)))
 ```
 
-transfers unchanged to the new implementation on those
+transfers unchanged to the scalar-only implementation on those
 leaves. No new inverse-series remainder is incurred:
 the cubic calculation itself is byte-for-byte
 unchanged.
@@ -298,7 +341,7 @@ cached JSON bounds, or silently pass on finite
 samples alone. It never modifies the active
 optimized source.
 
-**Outstanding for an unconditional release:**
+**Outstanding even for the scalar-only transfer:**
 supply the reviewed reference archive, run
 the full conditional source-bound check,
 and obtain an independent formal review of

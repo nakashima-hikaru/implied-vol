@@ -7,10 +7,10 @@ assume its result, or silently skip it if the archive is absent.
 
 The existing direct-D checker is run against a temporary canonical source tree
 obtained by reverting only the enumerated finish specializations; the real
-optimized repository is not mutated. To apply that result to the optimized
-binary64 implementation also requires the conditional IEEE transfer lemmas
-in docs/experimental-finish-transfer.md. Replaying the old certificate alone
-does not independently mechanize those lemmas.
+optimized repository is not mutated. The conditional IEEE transfer in
+docs/experimental-finish-transfer.md stops before the new Gaussian factor.
+Neither this replay nor the separate factor bound re-certifies the latest
+inverse end to end.
 """
 import argparse
 import hashlib
@@ -112,8 +112,9 @@ def main():
             "transfer_finite_counts":transfer_report["finite_checks"]["counts"],
             "transfer_source_blob":transfer_report["pinned_baseline_blob"],
             "transfer_envelopes":transfer_report["exact_envelopes"],
-            "qualification":"conditional on the separately stated IEEE equivalence "
-                            "lemmas and all original proof/environment assumptions",
+            "density":transfer_report["density"],
+            "qualification":"archived scalar factor only; the current density has "
+                            "a separate local bound, not a bit-equivalence transfer",
             "not_claimed":["a newly mechanized complete IEEE proof",
                            "an unqualified whole-domain theorem",
                            "reproducibility without the external reference archive"],

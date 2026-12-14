@@ -102,7 +102,57 @@ fn renormalize(hi: f64, lo: f64) -> Pair {
 )
 
 
+# A numerical change, not a bit-equivalence claim. Reconstruct the old
+# factor literally for the archived scalar proof. The live factor has its
+# own rational error ledger in verify_experimental_density.py.
+DENSITY_EDITS = (
+    ('''    if a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
+        let cap = (-a / 2.0).exp();
+        if b > 0.5 * cap {
+            let (s, terminal) = fma_kernel!(upper::wide_upper(a, b, cap));
+            if terminal || positive(s) {
+                return s;
+            }
+            let s = upper::shared(a, b, cap);
+            if positive(s) {
+                return s;
+            }
+        }
+    }
+''',
+     '''    if a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
+        let (s, terminal) = fma_kernel!(upper::wide_upper(a, b));
+        if terminal || positive(s) {
+            return s;
+        }
+    }
+'''),
+    ('', 'mod density;\n'),
+    ('''    let ev = exponent.hi.exp();
+    // Since the other high factor is exactly one and ev is finite and
+    // positive, the generic twofold product reduces to this TwoSum.
+    // Its coefficient rounding matches the old FMA with a zero addend.
+    let exp_pair = renormalize(ev, ev * exponent.lo);
+    let v = mul(
+        exp_pair,
+        Pair::new(
+            f64::from_bits(0x3fd9884533d43651),
+            -f64::from_bits(0x3c7cbc0d30ebfd15),
+        ),
+    );
+    let sv = scale(v, s);
+''', '    let sv = density::scaled_vega(exponent, s);\n'),
+    ('', '''        // The upper inputs (0.2, 0.7) and (0.5, last beta) now match
+        // the independent erfc roots in tests/experimental_market.rs.
+'''),
+    ('0x400444dcaef09557', '0x400444dcaef09558'),
+    ('0x40309ba6b580a27b', '0x40309b8b6eccb48c'),
+)
+
+
 def restore_source(source):
+    for old, new in DENSITY_EDITS:
+        source = replace_once(source, new, old, "Gaussian factor and independent upper roots")
     source = restore_small(source)
     # This also binds the temporary quantities and row test, not merely
     # which functions call an otherwise unverified helper.

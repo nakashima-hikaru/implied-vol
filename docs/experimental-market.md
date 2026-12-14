@@ -22,8 +22,12 @@ positive time value:
   exact by Sterbenz's lemma. Otherwise the intrinsic subtraction is exact
   (or zero) and we can use `price-intrinsic`. This avoids losing the small
   difference to a rounded intrinsic at the first price tick above it.
-* For `a<=10` and `g<=m/4` with normal `m`, pass the exact gap to the upper
-  solver. Form `d=g/m` and the low correction `fma(-d,m,g)/m`. For small
+* For `0.5<a<=10` and `m>=2*MIN_POSITIVE`, pass the gap directly when
+  `g<=m/2`. Since `m<=C`, the price is then at least `C/2` and the
+  subtraction is exact by Sterbenz. The bound keeps the threshold normal,
+  and the log-gap table already accepts `d<=1/2`. Retain `g<=m/4` for the
+  normal-quantile seed at smaller `a` and for smaller normal `m`.
+  Form `d=g/m` and the low correction `fma(-d,m,g)/m`. For small
   `a` the normal seed uses `d/(1+exp(a))`; otherwise use the fitted
   log-gap seed. Both keep the compensated Mills finish at its full degree:
   accuracy tolerances derived from already-rounded normalized quotes should
@@ -122,7 +126,123 @@ the unchanged normal-price large iteration. These are not a new global
 `implied-black-volatility` tree, unavailable for this run. Neither market
 normalization nor general subnormal prices are in that proof's domain.
 
-## Evidence and reproduction
+## Compensated density and last quotes
+
+The reference here is the runtime-dispatch implementation at `b605ce9`,
+not the earlier converter below. Results use **absolute** errors in units
+of the spacing of the nearest binary64 root, not conditioning-adjusted
+`rho_J`. Every quoted root is evaluated for the input actually passed to
+that public builder. Rounding `a` and beta before checking a market input
+would test a different equation.
+
+* In the common correction, a rounded `exp(exponent.hi)` could move by
+  an entire last bit from one input tick to the next. Use a split
+  64-entry Gaussian table and degree-six `expm1` on `|r|<0.0055`, retaining
+  the low component through the Vega multiplication. See the
+  [factor bound](experimental-finish-transfer.md#current-gaussian-factor).
+  This fixes both previous reversals at a 22% price/cap ratio. All four
+  corresponding normalized roots now round to the nearest binary64.
+* For an upper normalized quote, the conditioning is dominated by
+  `exp(-a/2)-beta`. Keep the compensated complement and full Mills
+  polynomial. Within `1/128` (absolute for `a<=0.5`, relative otherwise)
+  use the longer twofold exponential. For a positive gap between
+  `2^-90` and `2^-57` in the same units, use the existing integer cap
+  recurrence where applicable; the original boundary resolver still
+  handles even closer calls. Reuse both words of the cap used for routing;
+  two FMAs recover the gap-division remainder before the upper correction.
+  This replaces a separate routing exponential and generic twofold division.
+* At `a=7.611709063103209`, `beta=0.022240184104552887` the formerly
+  computed 18.141765421206014 becomes 18.192573892024846. Two historical
+  C++ fixture expectations also changed: at `(0.5, 0.7788007830714048)`
+  the old expectation missed by about 117 billion ULP. Reference arrays
+  use separate 100- and 180-decimal erfc bisections; no tolerance was
+  widened. The test at each last admissible quote checks its successor too.
+
+The 14 original groups of 30,000 inputs had no nonpositive or nonfinite
+answers before or after the change. The first three rows below measure
+**every changed** normalized control, not a random subsample. The last
+three are independent 512-quote market samples. The oracle uses a
+high-precision sign bracket around the original erfc root.
+
+| Population | Count | Before: mean / p99 / max ULP | After: mean / p99 / max ULP |
+|---|---:|---:|---:|
+| Core, changed | 465 | 0.704 / 5.100 / 22.075 | 0.431 / 0.501 / 0.530 |
+| Central, changed | 2,579 | 0.614 / 0.907 / 1.081 | 0.386 / 0.565 / 0.685 |
+| Microscopic, changed | 64 | 0.525 / 0.795 / 0.795 | 0.475 / 0.500 / 0.500 |
+| Market, 1/2 | 512 | 0.380 / 1.394 / 1.680 | 0.263 / 0.707 / 1.477 |
+| Market, 3/4 | 512 | 0.326 / 1.409 / 1.789 | 0.269 / 0.599 / 1.789 |
+| Market, mixed | 512 | 0.348 / 1.369 / 2.525 | 0.283 / 0.912 / 1.279 |
+
+Across another 7,168 normalized quotes stratified by cap distance, the
+largest observed error fell from `1.43013e13` to `0.532532` ULP. These
+inputs include very ill-conditioned near-cap inversions and do not
+represent their frequency in practice. The six original adjacent-price
+streams (1,100,000 **quotes**) went from two one-ULP declines to zero;
+an additional 198,000 quotes at the half-cap seam went from five to zero.
+**Not globally monotone:** a separate probe still finds a one-ULP decline
+in the unchanged AS1 route, e.g. `a=9.891304723403112`, from the predecessor
+of `beta=2.0140255495267617e-16` to that beta.
+
+```sh
+git worktree add --detach ../iv-dispatch b605ce9
+cargo test --locked --release --features experimental
+python3 scripts/verify_finish_transfer.py --samples 80000
+python3 scripts/generate_experimental_market.py
+python3 scripts/stress_experimental_market.py --base ../iv-dispatch \
+  --samples 30000 --roots 512 --neighbors 22000 --audit-density
+```
+
+### Matched cost of the density change
+
+Compared with `b605ce9` on a shared Xeon Platinum 8573C, Rust 1.100.1,
+bench LTO on, same CPU affinity and unmodified `implied_black_vol_paths`
+workloads. Generic uses no CPU flags; native sets
+`-C target-cpu=native -C target-feature=+fma`. The crate's optional `fma`
+feature is off in both. Entries are **change in elapsed time** (negative
+is faster): ratio of pooled medians / median of paired block changes.
+First run: all 13 cases in `benches/study_finish_cost.py`, 196,608 calls,
+three rounds, six alternating ABBA/BAAB blocks. Recheck: same call count,
+four rounds, eight blocks on the three listed cases per build.
+
+| Build | Case | First run | Recheck |
+|---|---|---:|---:|
+| generic | `mixed_full` | -7.18% / -5.03% | -21.47% / -5.92% |
+| generic | `mixed_normalised` | -1.34% / -0.13% | -2.89% / -2.57% |
+| generic | `mixed_near_atm` | -8.17% / -8.00% | not repeated |
+| generic | `large_lower` | -0.70% / +0.12% | -3.22% / +0.53% |
+| native | `mixed_full` | -4.95% / -4.39% | -4.13% / -4.67% |
+| native | `mixed_normalised` | +8.08% / -1.25% | -4.62% / -4.32% |
+| native | `mixed_near_atm` | -4.44% / -3.26% | not repeated |
+| native | `large_lower` | +14.12% / +2.29% | +1.89% / +0.77% |
+
+High contention matters: one native normalized block was 45% slower,
+while one generic block was 64% faster. The mixed market API benefited
+more consistently than the standalone normalized API. Do not infer a
+uniform speedup. A separate fixed `highest` probe (`a=0.5`, total volatility
+4) paid for the more accurate upper correction: about 5% higher process
+CPU time in both builds (including setup; six ABBA/BAAB blocks,
+131,072 calls × three rounds). This probe is not `upper_middle`.
+The generic benchmark executable shrank from 901,848 to 899,216 bytes
+(`.text` −3,568; `.rodata` +1,024). Native went from 771,672 to
+768,368 bytes. These are whole benchmark binaries, not library sizes.
+
+Use the build and `exe` helper below with `../iv-dispatch` and the
+current checkout. Keep compiler flags identical within each pair:
+
+```sh
+taskset -c 6 python3 benches/study_finish_cost.py --base "$(exe ../iv-dispatch)" \
+  --candidate "$(exe .)" --iterations 196608 --rounds 3 --blocks 6 \
+  --output target/density-cost.json
+# Recheck: set --rounds 4 --blocks 8 and
+# --cases mixed_normalised mixed_full large_lower.
+```
+
+The following measurements document the earlier, independent stages.
+In particular, use `--require-identical` **only** to compare the dispatch
+stage against the preceding converter, not to test an intentional change
+to the arithmetic.
+
+## Evidence and reproduction before the Gaussian change
 
 The first comparison is against the version after PR #15, before the
 separate runtime-dispatch optimization measured at the end of this note. These are deliberately
@@ -158,6 +278,9 @@ price/cap ratio. There is **no global monotonicity claim**.
 ```sh
 export RUSTFLAGS="-C target-cpu=native -C target-feature=+fma"
 git worktree add --detach ../iv-base 9c7d17e
+# Use the pre-dispatch checkout for this earlier comparison.
+git worktree add --detach ../iv-before-dispatch b0b91cd
+cd ../iv-before-dispatch
 cargo test --locked --features experimental
 python3 scripts/verify_finish_scalar_bridge.py
 python3 scripts/verify_finish_transfer.py --samples 80000
@@ -356,7 +479,9 @@ No timing claim is made for any of those targets.
 
 ```sh
 # Use the exe() helper from the preceding example; choose an available core.
-git worktree add --detach ../iv-before-dispatch b0b91cd
+# Run this historical A/B from the detached b605ce9 checkout above.
+# The converter checkout ../iv-before-dispatch is created above.
+cd ../iv-dispatch
 unset RUSTFLAGS CARGO_PROFILE_BENCH_LTO
 # For native set RUSTFLAGS as above. For no LTO export CARGO_PROFILE_BENCH_LTO=off.
 for dir in ../iv-before-dispatch .; do

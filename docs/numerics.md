@@ -204,8 +204,12 @@ a universal accuracy guarantee for any solver or custom function provider.
 ## Conditional precision bounds
 
 Experimental's AS1 component has a conditional bound `rho_AS1<0.916169`.
-Its common finish paths have conditional bounds below `0.594` for wing,
-`0.885` for small-rank, and `0.786` for finite-rank. The large direct finalizer,
+Before the Gaussian change, common finish paths had conditional bounds
+below `0.594` for wing, `0.885` for small-rank and `0.786` for finite-rank.
+These are **not** bounds for the current common finish. Its new
+[local density bound](experimental-finish-transfer.md#current-gaussian-factor)
+and [root checks](experimental-market.md#compensated-density-and-last-quotes)
+do not yet re-establish the complete inverse certificate. The large direct finalizer,
 including transfer to the original price input, has a conditional bound below
 `0.873762`. The expanded central path with shortened conversion has a
 conditional bound below `0.669`.
