@@ -1,12 +1,3 @@
-[target.x86_64-unknown-linux-gnu]
-rustflags = [
-    "-Cllvm-args=-fp-contract=fast",
-]
-[target.aarch64-unknown-linux-gnu]
-rustflags = [
-    "-Cllvm-args=-fp-contract=fast",
-]
-[target.aarch64-apple-darwin]
-rustflags = [
-    "-Cllvm-args=-fp-contract=fast",
-]
+# Do not force LLVM -fp-contract=fast here. Implicit contraction changes
+# rounding in Experimental's compensation and fallback on FMA-capable CPUs.
+# Keep explicit mul_add and the optional fma feature in charge of fusion.

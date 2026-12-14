@@ -1,6 +1,10 @@
 use super::*;
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn gap_fast(a: f64, b: f64) -> Pair {
     let r = -a / 2.0;
     let mut p = exponential_coefficients[12].hi;
@@ -92,6 +96,10 @@ fn mills24_pair(x: f64, y: f64) -> f64 {
     let q = (F64x2::splat(1.0) / (xy + r)).to_array();
     q[0] + q[1]
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn small_upper(a: f64, b: f64) -> (f64, bool) {
     let mut gap = gap_fast(a, b);
     let r = -a / 2.0;
@@ -126,9 +134,20 @@ pub(super) fn small_upper(a: f64, b: f64) -> (f64, bool) {
     if !(p > 0.0 && p <= f64::from_bits(0x3fc44ed0bb7cb20b)) {
         return (f64::NAN, false);
     }
+    let cap = add(Pair::from(b), gap);
+    let delta = div(gap, cap);
+    (from_probability::<false>(a, A, p, delta), false)
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
+fn from_probability<const MARKET: bool>(a: f64, A: f64, p: f64, delta: Pair) -> f64 {
     let u = -2.0 * inverse_norm_cdf(p);
     if !(u >= 2.0 && u <= 40.0) {
-        return (f64::NAN, false);
+        return f64::NAN;
     }
     let rr = A / (u * u);
     let v = u * u;
@@ -136,9 +155,7 @@ pub(super) fn small_upper(a: f64, b: f64) -> (f64, bool) {
         + rr * (-0.5
             + rr * ((v - 10.0) / 48.0 + rr * (-(2.0 * v * v - 23.0 * v + 246.0) / 1440.0)));
     let s = u * ratio;
-    let cap = add(Pair::from(b), gap);
-    let delta = div(gap, cap);
-    (finish_upper(a, delta, s), false)
+    finish_upper::<MARKET>(a, delta, s)
 }
 #[inline]
 fn price_gap(a: f64, b: f64, cap0: f64, boundaries: bool) -> Result<(Pair, Pair), (f64, bool)> {
@@ -166,19 +183,52 @@ fn price_gap(a: f64, b: f64, cap0: f64, boundaries: bool) -> Result<(Pair, Pair)
     }
     Ok((cap, gap))
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn wide_upper(a: f64, b: f64, cap0: f64) -> (f64, bool) {
     let (cap, gap) = match price_gap(a, b, cap0, true) {
         Ok(q) => q,
         Err(q) => return q,
     };
-    let delta = div(gap, cap);
+    (from_delta::<false>(a, div(gap, cap)), false)
+}
+
+/// Direct complement of the market price. Neither a rounded normalized
+/// cap nor a rounded normalized price enters the final residual.
+pub(in crate::experimental) fn market_upper(a: f64, gap: f64, cap: f64) -> f64 {
+    fma_kernel!(market_upper_kernel(a, gap, cap))
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+pub(super) fn market_upper_kernel(a: f64, gap: f64, cap: f64) -> f64 {
+    let d = gap / cap;
+    let delta = Pair::new(d, fma(-d, cap, gap) / cap);
+    if a <= 0.5 {
+        // exp(-a/2) * delta / (2 cosh(a/2)) = delta / (1 + exp(a)).
+        from_probability::<true>(a, a * a, d / (1.0 + a.exp()), delta)
+    } else {
+        from_delta::<true>(a, delta)
+    }
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
+fn from_delta<const MARKET: bool>(a: f64, delta: Pair) -> f64 {
     let d = delta.value();
     if !(d > 0.0 && d <= 0.5) {
-        return (f64::NAN, false);
+        return f64::NAN;
     }
     let z = -d.ln();
     if !(z >= 0.69 && z <= 80.0) {
-        return (f64::NAN, false);
+        return f64::NAN;
     }
     let ai = if a <= 2.0 { 0 } else { 1 };
     let zi = if z < 1.4 {
@@ -199,7 +249,7 @@ pub(super) fn wide_upper(a: f64, b: f64, cap0: f64) -> (f64, bool) {
     let k = 7 * ai + zi;
     let r = rectangles[k];
     let seed = rank_seed::<8>(factors[k], (a - r[0]) * r[1], (z - r[2]) * r[3]);
-    (finish_upper(a, delta, seed), false)
+    finish_upper::<MARKET>(a, delta, seed)
 }
 #[inline]
 fn band(delta: Pair) -> usize {
@@ -218,7 +268,11 @@ fn band(delta: Pair) -> usize {
         0
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn mills_sum_fast(mut x: f64, mut y: f64, band: usize) -> f64 {
     let kx = (2.0 * x).floor() as i32;
     let ky = (2.0 * y).floor() as i32;
@@ -238,7 +292,11 @@ fn mills_sum_fast(mut x: f64, mut y: f64, band: usize) -> f64 {
     let p = p.to_array();
     p[0] + p[1]
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64, band: usize) -> Pair {
     let kx = (2.0 * x).floor() as i32;
     let ky = (2.0 * y).floor() as i32;
@@ -263,9 +321,8 @@ fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64, band: usize) -> Pair {
         M_COEFF_LO[(ky + 12) as usize][0],
     );
     let sm = prod + c;
-    let v = sm - prod;
     // Keep coefficient low inside the sum residual, before product error.
-    let lo = er + (((prod - (sm - v)) + (c - v)) + cl);
+    let lo = er + ((prod - (sm - c)) + cl);
     let lo = F64x2::new(x, y)
         .mul_add(sm, F64x2::splat(-1.0))
         .mul_add(F64x2::new(xl, yl), lo)
@@ -277,9 +334,15 @@ fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64, band: usize) -> Pair {
     let v = sum - p.hi;
     Pair::new(sum, ((p.hi - (sum - v)) + (q.hi - v)) + (p.lo + q.lo))
 }
-#[inline]
-fn finish_upper(a: f64, delta: Pair, s: f64) -> f64 {
-    if delta.hi + delta.lo.abs() <= f64::from_bits(0x3fb0000000000000) {
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
+fn finish_upper<const MARKET: bool>(a: f64, delta: Pair, s: f64) -> f64 {
+    // A normalized quote has a progressively looser attainable error
+    // budget near its cap. A directly observed market gap does not.
+    if !MARKET && delta.hi + delta.lo.abs() <= f64::from_bits(0x3fb0000000000000) {
         let h = a / s;
         let t = 0.5 * s;
         let x = t - h;
@@ -309,7 +372,7 @@ fn finish_upper(a: f64, delta: Pair, s: f64) -> f64 {
     }
     let xl = (-h - (x - t)) - hl;
     let yl = (h - (y - t)) + hl;
-    let S = compact_mills_sum(x, xl, y, yl, band(delta));
+    let S = compact_mills_sum(x, xl, y, yl, if MARKET { 0 } else { band(delta) });
     let exponent = -0.5 * x * x;
     let el = fma(-0.5 * x, x, -exponent) - x * xl;
     let ev = exponent.exp();

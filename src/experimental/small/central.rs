@@ -3,8 +3,7 @@ use super::*;
 #[inline]
 fn rawsum(a: Pair, b: Pair) -> Pair {
     let s = a.hi + b.hi;
-    let v = s - a.hi;
-    Pair::new(s, ((a.hi - (s - v)) + (b.hi - v)) + (a.lo + b.lo))
+    Pair::new(s, sum_error(a.hi, b.hi, s) + (a.lo + b.lo))
 }
 #[inline]
 fn rawmul(a: Pair, b: Pair) -> Pair {
@@ -26,8 +25,8 @@ fn step(a: Pair, x: Pair, c: Pair) -> Pair {
     let p = a.hi * x.hi;
     let ep = fma(a.hi, x.hi, -p);
     let s = p + c.hi;
-    let z = s - p;
-    let es = (p - (s - z)) + (c.hi - z);
+    // FastTwoSum: |x.hi| <= 0.051 in the sinhc expansion.
+    let es = p - (s - c.hi);
     let e = fma(a.lo, x.hi, fma(a.hi, x.lo, (ep + es) + c.lo));
     Pair::new(s, e)
 }
@@ -65,7 +64,11 @@ fn sinhc_half(a: f64) -> Pair {
     }
     renorm(p)
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn normal_deferred(z: Pair) -> Pair {
     let k = if z.hi < 0.16 {
         0
@@ -112,7 +115,11 @@ fn normal_deferred(z: Pair) -> Pair {
         _ => normal_polynomial::<24>(k, t),
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn normal_polynomial<const DEGREE: usize>(k: usize, t: Pair) -> Pair {
     const { assert!(DEGREE >= 2 && DEGREE <= 25) };
     // Retain both compensated final stages and the low-argument correction.
@@ -134,7 +141,11 @@ fn normal_polynomial<const DEGREE: usize>(k: usize, t: Pair) -> Pair {
     }
     Pair::new(p.hi, fma(dp, t.lo, p.lo))
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn conversion_pair<
     const LEFT: usize,
     const RIGHT: usize,
@@ -169,6 +180,10 @@ fn conversion_pair<
     p.to_array()
 }
 
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn deferred(a: f64, b: f64) -> f64 {
     // These margins necessarily fail the q or z range guard below:
     // b<a/16 gives z>0.503; b+a/2>=0.25 gives q>0.6266.
@@ -204,8 +219,12 @@ pub(super) fn deferred(a: f64, b: f64) -> f64 {
     for i in (0..6).rev() {
         y = fma(y, a2.hi, rows[i]);
     }
-    let c = rawsum(Pair::from(1.0), rawmul(w, Pair::from(y)));
-    renorm(rawmul(u, c)).value()
+    // |w*C| < 1; applying renorm before the last sum would round
+    // the same exact value back to its already-rounded high part.
+    let wc = rawmul(w, Pair::from(y));
+    let hi = 1.0 + wc.hi;
+    let c = Pair::new(hi, (wc.hi - (hi - 1.0)) + wc.lo);
+    rawmul(u, c).value()
 }
 
 #[inline]
@@ -264,6 +283,10 @@ fn logratio(a: f64, b: f64) -> Pair {
     let p = k * c;
     rawsum(Pair::new(p, fma(k, c, -p) + k * cl), Pair::new(r.ln(), e))
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn balanced(a: f64, b: f64) -> f64 {
     let lr = rawsum(
         logratio(a, b),
@@ -312,7 +335,11 @@ pub(super) fn balanced(a: f64, b: f64) -> f64 {
     s + sl
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn atm_rational(p: &[Pair], d: &[Pair], x: Pair, last: usize) -> Pair {
     // Evaluate padded numerator and denominator independently in two lanes.
     let n = p.len().max(d.len());
@@ -345,6 +372,10 @@ fn atm_rational(p: &[Pair], d: &[Pair], x: Pair, last: usize) -> Pair {
     let er = fma(-q, h[1], h[0]) + l[0];
     Pair::new(q, fma(-q, l[1], er) * inv)
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn atm(b: f64) -> f64 {
     if !(b > 0.0 && b < 1.0) {
         return f64::NAN;

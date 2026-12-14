@@ -23,6 +23,8 @@ import struct
 import sys
 import tomllib
 
+from experimental_dispatch import binding_bytes, unwrap
+
 sys.dont_write_bytecode = True
 if not __debug__:
     raise RuntimeError("Assertions are required; do not use Python -O")
@@ -65,6 +67,8 @@ SIMD_HASH = '65450215ad42e632e66e97a0f2f8229e0934441b50b9fcca483c2cad80f5af75'
 # current source and constants are compared independently.  No old finalizer
 # or whole-file hash is accepted as evidence for the new finalizer.
 FAST_VERIFIER_HASHES = {
+    # Same numerical payload; restore the precise SIMD call before binding.
+    '5ea0dfd01c1e7920ab75d0d91c72eed9f5d3702df30ac2a14f0fa5951b69e78c',
     # Degree-13 table source/model recomputed with the same residual envelope.
     'a996f269f620916a88804701d1d495b04cad1265c7f9c6c7504a6cbedbf72028',
     # Same fast numerical calculation; updated precise-component source binding.
@@ -149,6 +153,28 @@ def canonical(text):
 def replace_once(text, old, new):
     assert text.count(old) == 1, ('source bridge pattern', old)
     return text.replace(old, new, 1)
+
+
+def normal_solve_source(current):
+    # The archived proof only covers normal positive b and 10 < a < 1417.
+    # On this domain every subnormal arm is dead. Match the complete dispatch
+    # and both live expressions, then inline the shared iteration verbatim.
+    solve = canonical(function_body(current, 'solve'))
+    solve = replace_once(solve,
+        'letsubnormal=b.is_subnormal();letlimit=ifsubnormal{1489.0}else{1417.0};'
+        'if!(a>10.0&&a<limit&&b.is_finite()&&b>0.0)',
+        'if!(a>10.0&&a<1417.0&&b.is_normal()&&b>0.0&&a.is_finite())')
+    solve = replace_once(solve,
+        'letlog_b=ifsubnormal{logdd(dd(b))}else{log_positive_normal_price(b)};letell=add(log_b,',
+        'letell=add(log_positive_normal_price(b),')
+    solve = replace_once(solve,
+        'letbs=ifsubnormal{scalbn(b*18014398509481984.0,k-54)}else{scalbn(b,k)};',
+        'letbs=scalbn(b,k);')
+    current = unwrap(current, 'solve_target', 'a: f64, target: DD, upper: bool', 'a, target, upper')
+    iteration = canonical(function_body(current, 'solve_target'))
+    header = 'fnsolve_target(a:f64,target:DD,upper:bool)->f64{'
+    assert iteration.startswith(header), 'unexpected shared iteration signature'
+    return replace_once(solve, 'solve_target(a,target,upper)}', iteration[len(header):])
 
 
 def upward(q, precision=512):
@@ -743,7 +769,7 @@ def main():
     source, reference = args.source_root.resolve(), args.reference_root.resolve()
     for root, bindings in ((source, SOURCE_FILES), (reference, REFERENCE_FILES)):
         for name, wanted in bindings.items():
-            assert digest((root/name).read_bytes()) == wanted, ('reviewed file binding', root, name)
+            assert digest(binding_bytes(root/name)) == wanted, ('reviewed file binding', root, name)
     original = (reference/'src/large.rs').read_text()
     current = (source/'src/experimental/large.rs').read_text()
     unchanged = ('dd', 'two', 'neg', 'add', 'sub', 'mul', 'scale', 'divide', 'val',
@@ -765,7 +791,9 @@ def main():
     # Retain the full integer implementation, not merely its caller hashes.
     def integer_source(text):
         return canonical(text[text.index('struct U256'):text.index('fn reduced_grid')])
-    assert integer_source(current) == integer_source(original)
+    kernel = replace_once(integer_source(current),
+        '#[allow(clippy::needless_range_loop,reason="preservethesource-boundintegerkernel")]', '')
+    assert kernel == integer_source(original)
     assert canonical(function_body(current, 'finish_direct')) == canonical(FINISH_SOURCE), 'unmodeled direct finalizer source'
     precise = canonical(function_body(current, 'precise'))
     precise = replace_once(precise,
@@ -801,7 +829,7 @@ def main():
     assert bits(shared, 'M_COEFF_HI') == old_bits[::2]
     assert bits(shared, 'M_COEFF_LO') == [old_bits[2*(25*k+j)+1] for k in range(44) for j in range(3)]
 
-    solve = canonical(function_body(current, 'solve'))
+    solve = normal_solve_source(current)
     matched_gate = re.search(r'pe.residual.hi.abs\(\)<=f64::from_bits\((0x[0-9a-f]+)\)', solve)
     assert matched_gate
     gate_bits = int(matched_gate.group(1), 16)
@@ -957,7 +985,8 @@ def main():
         'recomputed_inherited_source_geometry': geometry,
         'recomputed_inherited_source_residual_arithmetic': {k: residual[k] for k in ('LN2_constant_error_in_u2', 'LOGK_constant_error_in_u2', 'residual_arithmetic_error_in_u2')},
         'recomputed_inherited_target_logarithm': {k: pack(v) for k, v in target_logarithm.items()},
-        'source_sha256': {'src/experimental/large.rs': digest(current.encode()), **SOURCE_FILES},
+        'source_sha256': {'src/experimental/large.rs': digest(current.encode()),
+                          **{p: digest((source/p).read_bytes()) for p in SOURCE_FILES}},
         'reference_bindings': REFERENCE_FILES,
         'fast_certificate_sha256': digest(args.fast_certificate.read_bytes()),
         'fast_residual_bound': pack(fast_error),

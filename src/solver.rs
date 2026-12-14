@@ -9,8 +9,8 @@ use std::marker::PhantomData;
 
 mod sealed {
     pub trait Sealed {
-        const MINIMUM_TIME_VALUE: f64 = f64::MIN_POSITIVE;
-        const CHECK_ROUNDED_INTERIOR_CAP: bool = true;
+        #[cfg(feature = "experimental")]
+        const MARKET_COORDINATES: bool = false;
     }
 }
 
@@ -45,7 +45,7 @@ pub struct FlashIv<SpFn = DefaultSpecialFn>(PhantomData<SpFn>);
 /// The author's own Black inverse solver, using fixed special functions.
 ///
 /// Available with the `experimental` feature. Its explicit FMA arithmetic,
-/// original internal dispatcher, and exact normalized-cap evaluation are
+/// compensated normalized-cap evaluation and direct market targets are
 /// independent of the optional `fma` feature and custom `SpecialFn` providers.
 #[cfg(feature = "experimental")]
 pub struct Experimental;
@@ -56,8 +56,7 @@ impl<SpFn: SpecialFn> sealed::Sealed for Jaeckel<SpFn> {}
 impl<SpFn: SpecialFn> sealed::Sealed for FlashIv<SpFn> {}
 #[cfg(feature = "experimental")]
 impl sealed::Sealed for Experimental {
-    const MINIMUM_TIME_VALUE: f64 = 0.0;
-    const CHECK_ROUNDED_INTERIOR_CAP: bool = false;
+    const MARKET_COORDINATES: bool = true;
 }
 
 #[inline]
@@ -156,12 +155,16 @@ pub(crate) fn implied_black_volatility<S: BlackSolver, const IS_CALL: bool>(
     if price >= cap {
         return (price == cap).then_some(f64::INFINITY);
     }
+    #[cfg(feature = "experimental")]
+    if S::MARKET_COORDINATES {
+        return crate::experimental::market::invert(price, f, k, t, cap, intrinsic);
+    }
     let beta = if intrinsic > 0.0 {
         price - intrinsic
     } else {
         price
     } / (f.sqrt() * k.sqrt());
-    if beta <= S::MINIMUM_TIME_VALUE {
+    if beta <= f64::MIN_POSITIVE {
         return (beta >= 0.0).then_some(0.0);
     }
     let x = if f == k {
@@ -172,11 +175,7 @@ pub(crate) fn implied_black_volatility<S: BlackSolver, const IS_CALL: bool>(
     let total_volatility = S::implied_total_volatility(x, beta)?;
     // The market cap was handled above. Only an infinite normalized result
     // needs the interior-cap check; finite inversions already checked that cap.
-    if S::CHECK_ROUNDED_INTERIOR_CAP
-        && f != k
-        && total_volatility.is_infinite()
-        && beta >= (0.5 * -x.abs()).exp()
-    {
+    if f != k && total_volatility.is_infinite() && beta >= (0.5 * -x.abs()).exp() {
         return None;
     }
     Some(total_volatility / t.sqrt())

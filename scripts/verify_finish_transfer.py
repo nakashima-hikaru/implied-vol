@@ -17,6 +17,10 @@ from pathlib import Path
 import random
 import struct
 
+from experimental_dispatch import verify_runtime_fma
+from seed_reduction import before_packing
+from verify_experimental_fastsum import verify as check_dominance
+from verify_large_direct import digest, normal_solve_source
 from verify_finish_scalar_bridge import (
     PINNED_SMALL_GIT_BLOB, git_blob_sha, restore_source,
 )
@@ -207,9 +211,17 @@ def main():
     args=parser.parse_args()
     if not 0 < args.samples <= 1_000_000:
         parser.error("sample count must be in 1..1000000")
+    verify_runtime_fma(args.source.parent)
     source=args.source.read_text()
     got=git_blob_sha(restore_source(source).encode())
     assert got==PINNED_SMALL_GIT_BLOB, "source bridge no longer matches pinned main"
+    # Validate the handoff to the pre-packing seed checker even when
+    # the separate archive is not installed. The large-iteration pin is
+    # the comment/whitespace-free solve body before the market split.
+    assert git_blob_sha(before_packing(source).encode())=="e30d7d4ebace435f8ae2f21b6535798d3b584aba"
+    large=(args.source.parent / "large.rs").read_text()
+    assert digest(normal_solve_source(large).encode())==(
+        "62e2c11104a5aee0fe1d87743d31e9c8019ded92089e08c5c99d7c6ba172691e")
     envelopes=check_exact_envelopes()
     finite=run_checks(args.samples)
     report={
@@ -217,6 +229,7 @@ def main():
         "pinned_baseline_blob":got,
         "exact_envelopes":envelopes,
         "finite_checks":finite,
+        "fast_two_sum_dominance":check_dominance(args.source.parent),
         "proof_scope":"theorem transfer under inherited normalized-DD and finite seed assumptions",
         "not_claimed":[
             "exhaustive binary64 enumeration",

@@ -8,6 +8,8 @@ equivalence to the original kernel.
 """
 import hashlib
 
+from experimental_dispatch import restore_inline
+
 BASELINE_SHA256 = '61e04489aa1849afdbabe74273685f0b2062c436035c77c0d4bcae648f5a642f'
 NORMAL_DEGREES = (16, 18, 18, 24)
 CONVERSION_LENGTHS = (12, 11, 9, 7, 5, 3, 1, 0, 0, 0)
@@ -115,6 +117,32 @@ EDITS = (
     let mut y = conversion_6[7];
     for i in (0..6).rev() {''',
     ),
+    (
+        '''    let v = s - a.hi;
+    Pair::new(s, ((a.hi - (s - v)) + (b.hi - v)) + (a.lo + b.lo))
+''',
+        '    Pair::new(s, sum_error(a.hi, b.hi, s) + (a.lo + b.lo))\n',
+    ),
+    (
+        '''    let z = s - p;
+    let es = (p - (s - z)) + (c.hi - z);
+''',
+        '''    // FastTwoSum: |x.hi| <= 0.051 in the sinhc expansion.
+    let es = p - (s - c.hi);
+''',
+    ),
+    (
+        '''    let c = rawsum(Pair::from(1.0), rawmul(w, Pair::from(y)));
+    renorm(rawmul(u, c)).value()
+''',
+        '''    // |w*C| < 1; applying renorm before the last sum would round
+    // the same exact value back to its already-rounded high part.
+    let wc = rawmul(w, Pair::from(y));
+    let hi = 1.0 + wc.hi;
+    let c = Pair::new(hi, (wc.hi - (hi - 1.0)) + wc.lo);
+    rawmul(u, c).value()
+''',
+    ),
 )
 
 
@@ -122,6 +150,8 @@ def restore_central_source(source):
     """Restore the exact reviewed edits, rejecting all other mutations."""
     if hashlib.sha256(source.encode()).hexdigest() == BASELINE_SHA256:
         return source
+    source = restore_inline(source, ('normal_deferred', 'normal_polynomial', 'conversion_pair',
+                                     'atm_rational'), ('deferred', 'balanced', 'atm'))
     for old, new in reversed(EDITS):
         assert source.count(new) == 1, ('central source bridge', new)
         source = source.replace(new, old, 1)

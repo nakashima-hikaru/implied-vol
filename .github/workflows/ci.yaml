@@ -48,6 +48,9 @@ jobs:
           python3 scripts/replay_finish_certificate.py --help >/dev/null
       - run: cargo check --workspace --features "${{ matrix.features }}"
       - run: cargo clippy --features "${{ matrix.features }}" -- -D warnings
+      - name: Test Experimental runtime dispatch without native CPU flags
+        if: matrix.mode == 'experimental'
+        run: cargo test --release --locked --features experimental
       - run: RUSTFLAGS="-C target-cpu=native -C target-feature=+fma" cargo test --features "${{ matrix.features }}" --doc -- --show-output
       - run: RUSTFLAGS="-C target-cpu=native -C target-feature=+fma" cargo nextest run --features "${{ matrix.features }}"
 

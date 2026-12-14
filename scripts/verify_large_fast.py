@@ -20,6 +20,8 @@ import struct
 import sys
 import tomllib
 
+from experimental_dispatch import binding_bytes
+
 sys.dont_write_bytecode = True
 if not __debug__:
     raise RuntimeError("Assertions are required; do not use Python -O")
@@ -83,7 +85,7 @@ def main():
         assert digest(function_body(text, name).encode()) == want, ('source function binding', name)
     for root, bindings in ((source, SOURCE_FILES), (reference, REFERENCE_FILES)):
         for name, want in bindings.items():
-            assert digest((root / name).read_bytes()) == want, ('file binding', root, name)
+            assert digest(binding_bytes(root / name)) == want, ('file binding', root, name)
     manifest = tomllib.loads((source / 'Cargo.toml').read_text())
     assert manifest['dependencies']['fearless_simd']['version'] == '=1.0.0'
     if args.simd_root:

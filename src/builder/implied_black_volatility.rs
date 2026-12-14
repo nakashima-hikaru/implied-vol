@@ -92,8 +92,9 @@ impl ImpliedBlackVolatility {
 
     /// Compute implied Black volatility with the selected solver type.
     ///
-    /// Market normalization and annualization are shared. The selected solver
-    /// owns the normalized inverse, including ATM and price-cap classification.
+    /// The selected solver owns the inverse, including ATM and price-cap
+    /// classification. Experimental also retains the market price gap near
+    /// the upper bound and uses logarithmic targets for extreme prices.
     /// Solver features can be enabled together without changing `calculate()`.
     ///
     /// ```

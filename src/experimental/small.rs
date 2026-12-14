@@ -12,6 +12,7 @@ use crate::experimental::lanes::F64x2;
 use crate::experimental::math::inverse_norm_cdf;
 use crate::experimental::mills_constants::{M_COEFF_HI, M_COEFF_LO};
 use constants::*;
+pub(super) use upper::market_upper;
 
 #[derive(Clone, Copy, Debug)]
 struct Pair {
@@ -34,11 +35,20 @@ impl Pair {
 fn fma(a: f64, b: f64, c: f64) -> f64 {
     a.mul_add(b, c)
 }
+// FastTwoSum after selecting the larger magnitude. There is no
+// assumption on operand order, including after cancellation or underflow.
+#[inline]
+fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    if a.abs() >= b.abs() {
+        (a - sum) + b
+    } else {
+        (b - sum) + a
+    }
+}
 #[inline]
 fn add(a: Pair, b: Pair) -> Pair {
     let s = a.hi + b.hi;
-    let z = s - a.hi;
-    let e = ((a.hi - (s - z)) + (b.hi - z)) + (a.lo + b.lo);
+    let e = sum_error(a.hi, b.hi, s) + (a.lo + b.lo);
     let h = s + e;
     Pair::new(h, (s - h) + e)
 }
@@ -46,19 +56,26 @@ fn add(a: Pair, b: Pair) -> Pair {
 fn sub(a: Pair, b: Pair) -> Pair {
     add(a, Pair::new(-b.hi, -b.lo))
 }
+// The TwoSum residual already rounds back to the same high component.
+// Adding +0.0 reproduces the old second pass's signed-zero convention.
+#[inline]
+fn renormalize(hi: f64, lo: f64) -> Pair {
+    let s = hi + lo;
+    Pair::new(s + 0.0, sum_error(hi, lo, s))
+}
 #[inline]
 fn mul(a: Pair, b: Pair) -> Pair {
     let h = a.hi * b.hi;
     let l = fma(a.hi, b.hi, -h);
     let l = fma(a.hi, b.lo, l);
     let l = fma(a.lo, b.hi, l);
-    add(Pair::from(h), Pair::from(l + a.lo * b.lo))
+    renormalize(h, l + a.lo * b.lo)
 }
 #[inline]
 fn div(a: Pair, b: Pair) -> Pair {
     let h = a.hi / b.hi;
     let r = sub(a, mul(Pair::from(h), b));
-    add(Pair::from(h), Pair::from((r.hi + r.lo) / b.hi))
+    renormalize(h, (r.hi + r.lo) / b.hi)
 }
 #[inline]
 fn scale(a: Pair, b: f64) -> Pair {
@@ -68,7 +85,7 @@ fn scale(a: Pair, b: f64) -> Pair {
     let hi = a.hi * b;
     let lo = fma(a.hi, b, -hi);
     let lo = fma(a.lo, b, lo);
-    add(Pair::from(hi), Pair::from(lo))
+    renormalize(hi, lo)
 }
 
 // A binary64 square has at most 106 exact significand bits.
@@ -126,14 +143,19 @@ fn single_mills(xx: Pair, n: usize) -> Pair {
         let prod = p * x.hi;
         let mut err = fma(p, x.hi, -prod) + p * x.lo;
         let sm = prod + c[i];
-        let z = sm - prod;
-        err += ((prod - (sm - z)) + (c[i] - z)) + cl[i];
+        // Here h >= 0. Coefficient dominance in these three stages
+        // is checked by scripts/verify_experimental_fastsum.py.
+        err += (prod - (sm - c[i])) + cl[i];
         lo = fma(lo, x.hi, err);
         p = sm;
     }
     Pair::new(p, lo)
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn dual_mills(x: Pair, y: Pair, sum: bool) -> Pair {
     let (Some(kx), Some(ky)) = (mills_index(x.hi), mills_index(y.hi)) else {
         return Pair::new(f64::NAN, f64::NAN);
@@ -158,8 +180,14 @@ fn dual_mills(x: Pair, y: Pair, sum: bool) -> Pair {
         let prod = p * h;
         let err = p.mul_add(h, -prod) + p * l;
         let sm = prod + c;
-        let z = sm - prod;
-        let err = err + (((prod - (sm - z)) + (c - z)) + cl);
+        // In the first seven rows the dominance bound can fail.
+        let es = if kx >= 7 && ky >= 7 {
+            prod - (sm - c)
+        } else {
+            let z = sm - prod;
+            (prod - (sm - z)) + (c - z)
+        };
+        let err = err + (es + cl);
         lo = lo.mul_add(h, err);
         p = sm;
     }
@@ -169,7 +197,11 @@ fn dual_mills(x: Pair, y: Pair, sum: bool) -> Pair {
     let p1 = Pair::new(p[1], lo[1]);
     if sum { add(p0, p1) } else { sub(p0, p1) }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn forward_D(h: Pair, t: Pair) -> Pair {
     if t.hi <= 0.001 {
         let Some(k) = mills_index(h.hi) else {
@@ -194,8 +226,19 @@ fn forward_D(h: Pair, t: Pair) -> Pair {
         Pair::from(2.0 * t.hi),
     )
 }
+// One shared finish for the finite, small-rank and wing seeds. Keeping
+// this dispatch boundary separate avoids cloning the entire direct-D
+// recurrence into each seed branch of the generic x86-64 binary.
 #[inline]
 fn finish(a: f64, b: f64, s: f64) -> f64 {
+    fma_kernel!(finish_kernel(a, b, s))
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+fn finish_kernel(a: f64, b: f64, s: f64) -> f64 {
     let hv = a / s;
     let h = Pair::new(hv, fma(-hv, s, a) / s);
     let t = Pair::from(s * 0.5);
@@ -213,7 +256,7 @@ fn finish(a: f64, b: f64, s: f64) -> f64 {
     // Since the other high factor is exactly one and ev is finite and
     // positive, the generic twofold product reduces to this TwoSum.
     // Its coefficient rounding matches the old FMA with a zero addend.
-    let exp_pair = add(Pair::from(ev), Pair::from(ev * exponent.lo));
+    let exp_pair = renormalize(ev, ev * exponent.lo);
     let v = mul(
         exp_pair,
         Pair::new(
@@ -233,7 +276,11 @@ fn finish(a: f64, b: f64, s: f64) -> f64 {
     let ds = n * fma(n, fma(n, c3, c2), 1.0);
     fma(s, ds, s)
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn tensor_seed<const NJ: usize, const NI: usize>(c: &[[f64; 12]; NJ], x: f64, y: f64) -> f64 {
     let mut rows = [0.0; 12];
     let paired = NI - NI % 2;
@@ -258,7 +305,11 @@ fn tensor_seed<const NJ: usize, const NI: usize>(c: &[[f64; 12]; NJ], x: f64, y:
     }
     r
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn rank_seed<const DEGREE: usize>(t: (&[f64], usize), x: f64, y: f64) -> f64 {
     // The upper-gap tables retain their original degree-eight factors.
     const { assert!(DEGREE == 8) };
@@ -281,6 +332,14 @@ fn rank_seed<const DEGREE: usize>(t: (&[f64], usize), x: f64, y: f64) -> f64 {
 }
 #[inline]
 fn adaptive_rank_seed(t: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64) -> f64 {
+    fma_kernel!(adaptive_rank_seed_kernel(t, degrees, x, y))
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+fn adaptive_rank_seed_kernel(t: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64) -> f64 {
     // Generated per-table degrees select fixed Horner chains and array sizes.
     let (c, rank) = t;
     match (rank <= 2, degrees) {
@@ -317,7 +376,11 @@ fn adaptive_rank_seed(t: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64) -> f
         _ => unreachable!("rank coefficient degrees"),
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn rank_seed_shape<
     const X_DEGREE: usize,
     const Y_DEGREE: usize,
@@ -391,7 +454,7 @@ fn wing_raw(a: f64, b: f64) -> f64 {
     let k = if L < 32.0 { 0 } else { 1 };
     let x = (L - if k == 1 { 56.0 } else { 24.0 }) / if k == 1 { 24.0 } else { 8.0 };
     let y = fma(a, a / 50.0, -1.0);
-    let factor = tensor_seed::<7, 9>(&WING_PACKED[k], x, y);
+    let factor = fma_kernel!(tensor_seed::<7, 9>(&WING_PACKED[k], x, y));
     finish(a, b, a / (L * factor).sqrt())
 }
 #[inline]
@@ -506,26 +569,26 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
             return scaled_small(a, b);
         }
         let s = if b > f64::from_bits(0x3e30000000000000) {
-            central::atm(b)
+            fma_kernel!(central::atm(b))
         } else {
             f64::from_bits(0x4006a09e667f3bcd) * crate::experimental::math::erfinv(b)
         };
         return if s > 0.0 && s < 1e300 { s } else { f64::NAN };
     }
     if a >= 1e-100 && b < a * f64::from_bits(0x3cb2200d83be3a2f) {
-        let s = central::balanced(a, b);
+        let s = fma_kernel!(central::balanced(a, b));
         if positive(s) {
             return s;
         }
     }
     if a <= 0.45 && b < 0.26 {
-        let s = central::deferred(a, b);
+        let s = fma_kernel!(central::deferred(a, b));
         if positive(s) {
             return s;
         }
     }
     if a <= 0.5 && b > 0.4 {
-        let (s, terminal) = upper::small_upper(a, b);
+        let (s, terminal) = fma_kernel!(upper::small_upper(a, b));
         if terminal || positive(s) {
             return s;
         }
@@ -547,7 +610,7 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
     if a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
         let cap = (-a / 2.0).exp();
         if b > 0.5 * cap {
-            let (s, terminal) = upper::wide_upper(a, b, cap);
+            let (s, terminal) = fma_kernel!(upper::wide_upper(a, b, cap));
             if terminal || positive(s) {
                 return s;
             }
