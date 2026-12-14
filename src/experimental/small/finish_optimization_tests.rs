@@ -349,3 +349,48 @@ fn fast_two_sum_matches_the_previous_residual_and_scalar_renormalization() {
         check(draw(), draw());
     }
 }
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+#[test]
+fn dispatched_kernels_match_baseline_bits() {
+    use super::constants::{SMALL_RANK_DEGREES, small_lr};
+    use super::{central, upper};
+
+    // Call the baseline implementations directly, in a function with no
+    // extra target features. The other side uses the production dispatch.
+    for i in 1..=256 {
+        let u = f64::from(i) / 257.0;
+        let b = 0.16 * u;
+        let a = 0.5 * b;
+        for (expected, actual) in [
+            (central::atm(u), super::solve(0.0, u)),
+            (central::deferred(a, b), super::solve(a, b)),
+            (
+                central::balanced(0.25, 1e-30 * u),
+                super::solve(0.25, 1e-30 * u),
+            ),
+        ] {
+            assert!(expected.is_finite() && expected > 0.0);
+            assert_eq!(expected.to_bits(), actual.to_bits());
+        }
+
+        for k in 0..small_lr.len() {
+            let args = (
+                small_lr[k],
+                SMALL_RANK_DEGREES[k],
+                2.0 * u - 1.0,
+                1.0 - 2.0 * u * u,
+            );
+            let reference = super::adaptive_rank_seed_kernel(args.0, args.1, args.2, args.3);
+            let dispatched = super::adaptive_rank_seed(args.0, args.1, args.2, args.3);
+            assert_eq!(reference.to_bits(), dispatched.to_bits());
+        }
+        for a in [0.2, 2.0, 9.9] {
+            let d = 0.25 * u;
+            let expected = upper::market_upper_kernel(a, d, 1.0);
+            let actual = upper::market_upper(a, d, 1.0);
+            assert!(expected.is_finite() && expected > 0.0);
+            assert_eq!(expected.to_bits(), actual.to_bits());
+        }
+    }
+}

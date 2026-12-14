@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import sys
 
+from experimental_dispatch import binding_bytes
 from central_expansion import (
     BASELINE_SHA256, CONVERSION_LENGTHS, NORMAL_DEGREES, restore_central_source,
 )
@@ -72,7 +73,8 @@ def source_binding(source, reference):
     assert small.count('if a <= 0.45 && b < 0.26 {') == 1, 'central outer guard'
     assert 'fn value(self) -> f64 {\n        self.hi + self.lo\n    }' in small
     assert 'fn fma(a: f64, b: f64, c: f64) -> f64 {\n    a.mul_add(b, c)\n}' in small
-    assert digest(source / 'src/experimental/lanes.rs') == '40502418e5f024c8a4a522b52e1a9b226e126906bf9aca14496fd56c336d6f32'
+    lanes = binding_bytes(source / 'src/experimental/lanes.rs')
+    assert hashlib.sha256(lanes).hexdigest() == '40502418e5f024c8a4a522b52e1a9b226e126906bf9aca14496fd56c336d6f32'
     old = (reference / 'src/small/constants.rs').read_text()
     new = (source / 'src/experimental/small/constants.rs').read_text()
     # This binds Pair constructors, the caller, and every unchanged helper to

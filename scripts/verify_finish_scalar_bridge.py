@@ -11,6 +11,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from experimental_dispatch import restore_small
+
 PINNED_MAIN = "c6bb0c1313ac4dc3a23e18ac4752ac21fc87e46f"
 PINNED_SMALL_GIT_BLOB = "6a6c5e55719c64de2134d8803482a892c02eb638"
 
@@ -101,6 +103,7 @@ fn renormalize(hi: f64, lo: f64) -> Pair {
 
 
 def restore_source(source):
+    source = restore_small(source)
     # This also binds the temporary quantities and row test, not merely
     # which functions call an otherwise unverified helper.
     for old, new in FASTSUM_EDITS:

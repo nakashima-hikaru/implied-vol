@@ -70,7 +70,10 @@ impl F64x2 {
     pub(crate) fn mul_add(self, b: Self, c: Self) -> Self {
         // Ordinary `mul_add` may round twice on SSE2, WASM and scalar backends.
         // Compensated Horner requires a single rounding on every platform.
-        Self(self.0.mul_add_precise(b.0, c.0))
+        // Call the same precise backend operation directly. In fearless_simd
+        // 1.0 both operands are already f64x2; the two identity SimdInto
+        // conversions can otherwise stay out of line without LTO.
+        Self(self.0.simd.mul_add_precise_f64x2(self.0, b.0, c.0))
     }
 }
 

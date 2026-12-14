@@ -1,6 +1,10 @@
 use super::*;
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn gap_fast(a: f64, b: f64) -> Pair {
     let r = -a / 2.0;
     let mut p = exponential_coefficients[12].hi;
@@ -92,6 +96,10 @@ fn mills24_pair(x: f64, y: f64) -> f64 {
     let q = (F64x2::splat(1.0) / (xy + r)).to_array();
     q[0] + q[1]
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn small_upper(a: f64, b: f64) -> (f64, bool) {
     let mut gap = gap_fast(a, b);
     let r = -a / 2.0;
@@ -131,7 +139,11 @@ pub(super) fn small_upper(a: f64, b: f64) -> (f64, bool) {
     (from_probability::<false>(a, A, p, delta), false)
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn from_probability<const MARKET: bool>(a: f64, A: f64, p: f64, delta: Pair) -> f64 {
     let u = -2.0 * inverse_norm_cdf(p);
     if !(u >= 2.0 && u <= 40.0) {
@@ -171,6 +183,10 @@ fn price_gap(a: f64, b: f64, cap0: f64, boundaries: bool) -> Result<(Pair, Pair)
     }
     Ok((cap, gap))
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn wide_upper(a: f64, b: f64, cap0: f64) -> (f64, bool) {
     let (cap, gap) = match price_gap(a, b, cap0, true) {
         Ok(q) => q,
@@ -182,6 +198,14 @@ pub(super) fn wide_upper(a: f64, b: f64, cap0: f64) -> (f64, bool) {
 /// Direct complement of the market price. Neither a rounded normalized
 /// cap nor a rounded normalized price enters the final residual.
 pub(in crate::experimental) fn market_upper(a: f64, gap: f64, cap: f64) -> f64 {
+    fma_kernel!(market_upper_kernel(a, gap, cap))
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+pub(super) fn market_upper_kernel(a: f64, gap: f64, cap: f64) -> f64 {
     let d = gap / cap;
     let delta = Pair::new(d, fma(-d, cap, gap) / cap);
     if a <= 0.5 {
@@ -192,7 +216,11 @@ pub(in crate::experimental) fn market_upper(a: f64, gap: f64, cap: f64) -> f64 {
     }
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn from_delta<const MARKET: bool>(a: f64, delta: Pair) -> f64 {
     let d = delta.value();
     if !(d > 0.0 && d <= 0.5) {
@@ -240,7 +268,11 @@ fn band(delta: Pair) -> usize {
         0
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn mills_sum_fast(mut x: f64, mut y: f64, band: usize) -> f64 {
     let kx = (2.0 * x).floor() as i32;
     let ky = (2.0 * y).floor() as i32;
@@ -260,7 +292,11 @@ fn mills_sum_fast(mut x: f64, mut y: f64, band: usize) -> f64 {
     let p = p.to_array();
     p[0] + p[1]
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64, band: usize) -> Pair {
     let kx = (2.0 * x).floor() as i32;
     let ky = (2.0 * y).floor() as i32;
@@ -298,7 +334,11 @@ fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64, band: usize) -> Pair {
     let v = sum - p.hi;
     Pair::new(sum, ((p.hi - (sum - v)) + (q.hi - v)) + (p.lo + q.lo))
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn finish_upper<const MARKET: bool>(a: f64, delta: Pair, s: f64) -> f64 {
     // A normalized quote has a progressively looser attainable error
     // budget near its cap. A directly observed market gap does not.

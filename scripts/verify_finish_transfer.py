@@ -17,6 +17,7 @@ from pathlib import Path
 import random
 import struct
 
+from experimental_dispatch import verify_runtime_fma
 from seed_reduction import before_packing
 from verify_experimental_fastsum import verify as check_dominance
 from verify_large_direct import digest, normal_solve_source
@@ -210,6 +211,7 @@ def main():
     args=parser.parse_args()
     if not 0 < args.samples <= 1_000_000:
         parser.error("sample count must be in 1..1000000")
+    verify_runtime_fma(args.source.parent)
     source=args.source.read_text()
     got=git_blob_sha(restore_source(source).encode())
     assert got==PINNED_SMALL_GIT_BLOB, "source bridge no longer matches pinned main"

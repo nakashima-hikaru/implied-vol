@@ -122,7 +122,8 @@ def call(exe, rows):
     assert len(values) == len(rows)
     return values
 
-def adjacent_prices(programs, n):
+
+def adjacent_prices(programs, n, require_identical):
     # Positive IEEE values sort by bit pattern. Track reversals separately
     # from domain failures: a formerly nonfinite output is not a monotone tie.
     r = random.Random(33)
@@ -142,26 +143,35 @@ def adjacent_prices(programs, n):
                 if 0 < p < f:
                     rows.append((f, k, p, 1))
                 p = math.nextafter(p, math.inf)
+        base_vols = None
         for tag, exe in zip(("base", "candidate"), programs):
             vols = call(exe, rows)
+            if tag == "base" and require_identical:
+                base_vols = vols
             if tag == "candidate":
                 assert all(x > 0 and math.isfinite(x) for x in vols)
+                if require_identical:
+                    assert vols == base_vols, (name, "adjacent quote outputs changed")
             drops = [(x-y)/math.ulp(y) for a, b, x, y in zip(rows, rows[1:], vols, vols[1:])
                      if a[:2] == b[:2] and x > y and math.isfinite(x)]
             print(name, tag, len(rows), "reversals", len(drops), "worst ULP", max(drops, default=0))
 
 
-def compare(name, rows, programs, subset):
+def compare(name, rows, programs, subset, require_identical):
     old, new = (call(exe, rows) for exe in programs)
     counts = [[sum(math.isnan(x) for x in v), sum(math.isinf(x) for x in v),
                v.count(0.)] for v in (old, new)]
     changes = sum(x != y for x, y in zip(old, new))
     assert all(x > 0 and math.isfinite(x) for x in new), (name, counts)
-    if name in {"core", "large", "central", "micro"}:
+    if require_identical or name in {"core", "large", "central", "micro"}:
         assert changes == 0, (name, changes)
+    candidate_roots = call(programs[1], subset)
+    if require_identical:
+        assert all(x > 0 and math.isfinite(x) for x in candidate_roots)
+        assert candidate_roots == call(programs[0], subset), (name, "reference subset changed")
     with mp.workdps(60):
         errors = []
-        for row, vol in zip(subset, call(programs[1], subset)):
+        for row, vol in zip(subset, candidate_roots):
             root = reference(row, vol)
             errors.append(float(abs(root-vol)/math.ulp(float(root))))
     print(name, len(rows), *counts, changes, f"{max(errors):.4f}", flush=True)
@@ -174,6 +184,8 @@ def main():
     parser.add_argument("--samples", type=int, default=30000)
     parser.add_argument("--roots", type=int, default=200)
     parser.add_argument("--neighbors", type=int, default=0, help="extra adjacent-price groups per seam")
+    parser.add_argument("--require-identical", action="store_true",
+                        help="require identical positive finite outputs on all grids, including adjacent quotes")
     args = parser.parse_args()
     if not __debug__ or not 0 < args.roots <= args.samples:
         parser.error("enable assertions and require 0 < roots <= samples")
@@ -185,9 +197,9 @@ def main():
         print("case size base[nan,inf,zero] candidate[nan,inf,zero] changed max_root_ulp")
         for (name, rows), (subset_name, subset) in zip(quotes(args.samples), quotes(args.roots)):
             assert name == subset_name
-            compare(name, rows, programs, subset)
+            compare(name, rows, programs, subset, args.require_identical)
         if args.neighbors:
-            adjacent_prices(programs, args.neighbors)
+            adjacent_prices(programs, args.neighbors, args.require_identical)
 
 
 if __name__ == "__main__":

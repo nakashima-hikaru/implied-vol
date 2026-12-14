@@ -402,7 +402,11 @@ static LOW: [[f64; 3]; 17] = [
 static DEGREE: [u8; 17] = [
     15, 14, 14, 13, 13, 12, 12, 12, 11, 11, 11, 11, 10, 10, 10, 10, 10,
 ];
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn base(h: Pair) -> Pair {
     let k = (2.0 * h.hi).floor() as usize;
     let x = sub(h, Pair::from((2.0 * k as f64 + 1.0) * 0.25));
@@ -451,7 +455,11 @@ pub(super) fn evaluate(h: Pair, t: Pair) -> Pair {
         odd_series::<16>(h, t, d0)
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn odd_series<const TERMS: usize>(h: Pair, t: Pair, d0: Pair) -> Pair {
     // I3=(h^2+3)*I1-1. Preserve the argument and D0 lows before the
     // higher moments use ordinary FMA; their errors are scaled by t^(2j).

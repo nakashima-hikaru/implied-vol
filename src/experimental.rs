@@ -48,6 +48,37 @@
     clippy::wildcard_imports
 )]
 
+// If FMA is not part of the x86-64 compilation target, explicit mul_add
+// can become a libm call at *every* Horner stage. Dispatch whole kernels,
+// never individual operations. In fearless_simd 1.0 the safe Avx2 token
+// requires the x86-64-v3 set (including FMA); Level::new caches detection.
+// The closure and its large callees must inline into vectorize's target-
+// feature boundary. Leaving a helper out of line is correct but can
+// silently move its entire polynomial back to the baseline instructions.
+// Keep the original expressions, including independently rounded products.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+macro_rules! fma_kernel {
+    ($call:expr) => {{
+        use fearless_simd::Simd;
+        if let Some(cpu) = fearless_simd::Level::new().as_avx2() {
+            cpu.vectorize(
+                #[inline(always)]
+                move || $call,
+            )
+        } else {
+            $call
+        }
+    }};
+}
+// A native FMA build and every other architecture use the original
+// code directly. No additional CPU requirement, no relaxed contraction.
+#[cfg(not(all(target_arch = "x86_64", not(target_feature = "fma"))))]
+macro_rules! fma_kernel {
+    ($call:expr) => {
+        $call
+    };
+}
+
 mod lanes;
 mod large;
 mod large_constants;
@@ -69,4 +100,15 @@ pub fn implied_total_volatility(a: f64, b: f64) -> f64 {
     } else {
         large::solve(a, b)
     }
+}
+
+#[cfg(all(test, target_arch = "x86_64", not(target_feature = "fma")))]
+#[test]
+fn dispatched_kernel_distinguishes_fused_and_separate_rounding() {
+    // x*y = 1-2^-54 is a tie between 1 and its predecessor.
+    let x = std::hint::black_box(1.0 + f64::from_bits(996_u64 << 52));
+    let y = std::hint::black_box(1.0 - f64::from_bits(996_u64 << 52));
+    let (fused, separate) = fma_kernel!((x.mul_add(y, -1.0), x * y - 1.0));
+    assert_eq!(fused.to_bits(), (-f64::from_bits(969_u64 << 52)).to_bits());
+    assert_eq!(separate.to_bits(), 0.0_f64.to_bits());
 }

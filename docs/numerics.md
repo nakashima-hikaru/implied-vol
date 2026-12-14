@@ -112,8 +112,13 @@ Horner FMAs per accepted central call.
 
 All SIMD operations use `fearless_simd` binary64 lanes with the target's
 guaranteed baseline: NEON on AArch64, SSE2 on x86, WebAssembly SIMD when enabled,
-and the library's scalar backend elsewhere. `mul_add_precise` preserves the
-single-rounding FMA required by compensated evaluation on every backend.
+and the library's scalar backend elsewhere. The precise lane FMA calls
+`mul_add_precise_f64x2` directly, bypassing two identity conversions but
+retaining a single rounding. For generic x86-64 builds, a cached capability
+check lets whole kernels use hardware FMA if the complete `fearless_simd`
+AVX2 feature set is available. Otherwise they use the baseline path. This
+does not require enabling the crate's `fma` feature. See the
+[runtime dispatch measurements](experimental-market.md#isolating-runtime-fma-dispatch).
 
 The common finish evaluates `D(h,t)` directly for `0.001<t<=1/2`, and for
 `1/2<t<=1` when `h>=2`. It reuses the D0

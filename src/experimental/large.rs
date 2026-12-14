@@ -209,7 +209,11 @@ fn fast_pair_impl<const A: bool, const B: bool>(a: f64, b: f64) -> [f64; 2] {
     p.to_array()
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn mills_fast_pair(a: f64, b: f64) -> [f64; 2] {
     if a < -6.0 || b < -6.0 {
         return [f64::NAN; 2];
@@ -316,7 +320,11 @@ fn precise_pair_impl<const A: bool, const B: bool>(a: DD, b: DD) -> [DD; 2] {
     [DD { hi: ha, lo: la }, DD { hi: hb, lo: lb }]
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn mills_precise_pair(a: DD, b: DD) -> [DD; 2] {
     if a.hi < -1.0 || b.hi < -1.0 {
         return [DD {
@@ -387,7 +395,11 @@ fn residual(xh: f64, xl: f64, d: DD, target: DD) -> DD {
     two(t.hi, low)
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn precise(a: f64, x: f64, target: DD, upper: bool) -> Precise {
     let (y, s, xh, xl) = geometry(a, x);
     let mm = mills_precise_pair(dd(if upper { x } else { -x }), y);
@@ -413,7 +425,11 @@ struct Eval {
     y: f64,
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn eval_fast(a: f64, x: f64, target: f64, upper: bool) -> Eval {
     let y = x.mul_add(x, 2.0 * a).sqrt();
     let s = if x < 0.0 { 2.0 * a / (y - x) } else { x + y };
@@ -546,7 +562,16 @@ fn extreme_lower(a: f64, target: DD) -> f64 {
 }
 
 /// x = s/2-a/s; the target is log(price/cap) below, log(gap/cap) above.
+/// Choose the kernel once, outside the safeguarded iteration.
 fn solve_target(a: f64, target: DD, upper: bool) -> f64 {
+    fma_kernel!(solve_target_kernel(a, target, upper))
+}
+
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+fn solve_target_kernel(a: f64, target: DD, upper: bool) -> f64 {
     let q = inverse_log_probability(val(target));
     let mut x = if upper { -q } else { q };
     let mut left = if upper { 0.0 } else { -40.0 };
@@ -1025,3 +1050,23 @@ mod tests {
 #[cfg(test)]
 #[path = "large_direct_tests.rs"]
 mod direct_tests;
+
+#[cfg(all(test, target_arch = "x86_64", not(target_feature = "fma")))]
+#[test]
+fn dispatched_iteration_matches_baseline_bits() {
+    for a in [10.0001, 16.0, 128.0, 512.0, 1400.0] {
+        for (upper, log_ratio) in [
+            (false, -0.7),
+            (false, -8.0),
+            (false, -45.0),
+            (true, -1.0),
+            (true, -24.0),
+        ] {
+            let target = dd(log_ratio);
+            let expected = solve_target_kernel(a, target, upper);
+            let actual = solve_target(a, target, upper);
+            assert!(expected.is_finite() && expected > 0.0);
+            assert_eq!(expected.to_bits(), actual.to_bits());
+        }
+    }
+}

@@ -23,6 +23,8 @@ import struct
 import sys
 import tomllib
 
+from experimental_dispatch import binding_bytes, unwrap
+
 sys.dont_write_bytecode = True
 if not __debug__:
     raise RuntimeError("Assertions are required; do not use Python -O")
@@ -65,6 +67,8 @@ SIMD_HASH = '65450215ad42e632e66e97a0f2f8229e0934441b50b9fcca483c2cad80f5af75'
 # current source and constants are compared independently.  No old finalizer
 # or whole-file hash is accepted as evidence for the new finalizer.
 FAST_VERIFIER_HASHES = {
+    # Same numerical payload; restore the precise SIMD call before binding.
+    '5ea0dfd01c1e7920ab75d0d91c72eed9f5d3702df30ac2a14f0fa5951b69e78c',
     # Degree-13 table source/model recomputed with the same residual envelope.
     'a996f269f620916a88804701d1d495b04cad1265c7f9c6c7504a6cbedbf72028',
     # Same fast numerical calculation; updated precise-component source binding.
@@ -166,6 +170,7 @@ def normal_solve_source(current):
     solve = replace_once(solve,
         'letbs=ifsubnormal{scalbn(b*18014398509481984.0,k-54)}else{scalbn(b,k)};',
         'letbs=scalbn(b,k);')
+    current = unwrap(current, 'solve_target', 'a: f64, target: DD, upper: bool', 'a, target, upper')
     iteration = canonical(function_body(current, 'solve_target'))
     header = 'fnsolve_target(a:f64,target:DD,upper:bool)->f64{'
     assert iteration.startswith(header), 'unexpected shared iteration signature'
@@ -764,7 +769,7 @@ def main():
     source, reference = args.source_root.resolve(), args.reference_root.resolve()
     for root, bindings in ((source, SOURCE_FILES), (reference, REFERENCE_FILES)):
         for name, wanted in bindings.items():
-            assert digest((root/name).read_bytes()) == wanted, ('reviewed file binding', root, name)
+            assert digest(binding_bytes(root/name)) == wanted, ('reviewed file binding', root, name)
     original = (reference/'src/large.rs').read_text()
     current = (source/'src/experimental/large.rs').read_text()
     unchanged = ('dd', 'two', 'neg', 'add', 'sub', 'mul', 'scale', 'divide', 'val',
@@ -980,7 +985,8 @@ def main():
         'recomputed_inherited_source_geometry': geometry,
         'recomputed_inherited_source_residual_arithmetic': {k: residual[k] for k in ('LN2_constant_error_in_u2', 'LOGK_constant_error_in_u2', 'residual_arithmetic_error_in_u2')},
         'recomputed_inherited_target_logarithm': {k: pack(v) for k, v in target_logarithm.items()},
-        'source_sha256': {'src/experimental/large.rs': digest(current.encode()), **SOURCE_FILES},
+        'source_sha256': {'src/experimental/large.rs': digest(current.encode()),
+                          **{p: digest((source/p).read_bytes()) for p in SOURCE_FILES}},
         'reference_bindings': REFERENCE_FILES,
         'fast_certificate_sha256': digest(args.fast_certificate.read_bytes()),
         'fast_residual_bound': pack(fast_error),

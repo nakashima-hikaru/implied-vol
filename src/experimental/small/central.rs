@@ -64,7 +64,11 @@ fn sinhc_half(a: f64) -> Pair {
     }
     renorm(p)
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn normal_deferred(z: Pair) -> Pair {
     let k = if z.hi < 0.16 {
         0
@@ -111,7 +115,11 @@ fn normal_deferred(z: Pair) -> Pair {
         _ => normal_polynomial::<24>(k, t),
     }
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn normal_polynomial<const DEGREE: usize>(k: usize, t: Pair) -> Pair {
     const { assert!(DEGREE >= 2 && DEGREE <= 25) };
     // Retain both compensated final stages and the low-argument correction.
@@ -133,7 +141,11 @@ fn normal_polynomial<const DEGREE: usize>(k: usize, t: Pair) -> Pair {
     }
     Pair::new(p.hi, fma(dp, t.lo, p.lo))
 }
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn conversion_pair<
     const LEFT: usize,
     const RIGHT: usize,
@@ -168,6 +180,10 @@ fn conversion_pair<
     p.to_array()
 }
 
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn deferred(a: f64, b: f64) -> f64 {
     // These margins necessarily fail the q or z range guard below:
     // b<a/16 gives z>0.503; b+a/2>=0.25 gives q>0.6266.
@@ -267,6 +283,10 @@ fn logratio(a: f64, b: f64) -> Pair {
     let p = k * c;
     rawsum(Pair::new(p, fma(k, c, -p) + k * cl), Pair::new(r.ln(), e))
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn balanced(a: f64, b: f64) -> f64 {
     let lr = rawsum(
         logratio(a, b),
@@ -315,7 +335,11 @@ pub(super) fn balanced(a: f64, b: f64) -> f64 {
     s + sl
 }
 
-#[inline]
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn atm_rational(p: &[Pair], d: &[Pair], x: Pair, last: usize) -> Pair {
     // Evaluate padded numerator and denominator independently in two lanes.
     let n = p.len().max(d.len());
@@ -348,6 +372,10 @@ fn atm_rational(p: &[Pair], d: &[Pair], x: Pair, last: usize) -> Pair {
     let er = fma(-q, h[1], h[0]) + l[0];
     Pair::new(q, fma(-q, l[1], er) * inv)
 }
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
 pub(super) fn atm(b: f64) -> f64 {
     if !(b > 0.0 && b < 1.0) {
         return f64::NAN;

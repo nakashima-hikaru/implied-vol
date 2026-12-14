@@ -124,7 +124,8 @@ normalization nor general subnormal prices are in that proof's domain.
 
 ## Evidence and reproduction
 
-The comparison baseline is the version after PR #15. These are deliberately
+The first comparison is against the version after PR #15, before the
+separate runtime-dispatch optimization measured at the end of this note. These are deliberately
 adversarial populations, **not** expected market failure frequencies.
 `scripts/stress_experimental_market.py` tests 14 groups of 30,000 with
 seed 111 through the two public builders. Here failure means None,
@@ -180,7 +181,8 @@ directory too; their last bits can change where the old compiler flag
 contracted an ordinary expression.
 
 On the same source and x86-64 host as the timing below, toggle only the
-previous Cargo configuration. Counts include doctests in release mode.
+previous Cargo configuration. Counts include doctests in release mode
+before adding three dispatch tests specific to generic x86-64.
 Portable means no CPU-specific flags; native enables hardware FMA with
 a Cargo **target configuration**, leaving the checkout options in force.
 
@@ -210,7 +212,7 @@ cargo --config "$native" test --release --locked --features experimental --no-fa
 # Omit --config "$native" for the portable pair.
 ```
 
-CI's test commands and the timing below set `RUSTFLAGS` explicitly.
+The original native CI tests and the timing below set `RUSTFLAGS` explicitly.
 That replaces (rather than appends to) Cargo's target rustflags, so
 those checks alone did not expose the checkout issue. Rebuilding the
 timed candidate with the same explicit flags after the configuration
@@ -218,7 +220,7 @@ change produced a byte-identical benchmark executable. Explicitly adding
 `-fp-contract=fast` back in one's own build still violates the arithmetic
 assumptions.
 
-### Timing
+### Native timing before runtime dispatch
 
 Same AMD EPYC 9V74 host, rustc 1.100.1, LLVM 23, x86-64 native/FMA,
 `experimental` only, bench LTO. Six alternating ABBA/BAAB blocks,
@@ -269,4 +271,104 @@ print(next(r["executable"] for r in map(json.loads,open(sys.argv[1]))
 taskset -c 6 python3 benches/study_finish_cost.py --base "$(exe ../iv-base)" \
   --candidate "$(exe .)" --iterations 262144 --rounds 3 --blocks 6 \
   --output target/iv-cost.json
+```
+
+### Isolating runtime FMA dispatch
+
+This second comparison starts from **b0b91cd** (the preceding market and
+rounding fixes already applied), **not** from main. Same host, toolchain,
+bench harness and feature set as above. Generic means **no RUSTFLAGS** on
+x86-64, run on the same FMA-capable CPU as native. It is not a measurement
+on old hardware. LTO is the repository bench setting. The separate
+no-LTO experiment sets `CARGO_PROFILE_BENCH_LTO=off` on **both** builds.
+
+Explicit `mul_add` is part of the compensated formulas. Replacing it by
+`x*y+z` would invalidate them. On generic x86-64, a diagnostic build
+linked with GNU `--wrap=fma` saw **97.63 → 1.29** external calls per mixed
+full inverse and **98.03 → 1.29** per normalized inverse. These are counted
+calls, not claims that libc emulates a multiply-add in software. For each
+case subtract counts at 4,096 from counts at 8,192 iterations (one round),
+divide by 4,096 and use uninstrumented executables for all timings.
+
+* Dispatch whole seed, finish, central, upper and large-iteration kernels.
+  The pinned `fearless_simd` runtime token requires its **full** AVX2
+  feature set, including FMA. Merely selecting an outer entry point left
+  about 90 external calls per quote. Keep the non-inlined work outside
+  the loop and share a single finish across seeds to limit code growth.
+* Without LTO, the first implementation regressed on near-ATM inputs.
+  The generic two-lane interface could call two identity conversions
+  at every Horner stage. Call the same `mul_add_precise_f64x2` backend
+  method directly. In 1.0.0, `SimdFloat::mul_add_precise` simply makes
+  this call after converting the two operands with the identity
+  `SimdFrom<T, S> for T`. No lane or rounding changes. The source checks
+  restore this exact spelling and the named dispatch edits before
+  comparing to the original bindings.
+* No runtime gate for targets with static FMA or on non-x86-64. An
+  insufficient CPU feature set uses the baseline implementation. The
+  direct two-lane call also benefits native builds without LTO. Nothing
+  here changes solver routing, a formula, an iteration limit, or a guard.
+
+Median ns/call, empirical p10–p90 of round means. LTO rows: eight
+alternating blocks, four rounds of 524,288 inversions per process (64
+samples per version). No LTO: six blocks, three rounds of 262,144 (36).
+The longer LTO repeat follows a first pass with conspicuous outliers.
+
+| Build | Case | Before | After | Change |
+|---|---|---:|---:|---:|
+| generic, LTO | `mixed_full` | 314.66 (302.67–376.86) | 141.27 (139.13–148.32) | -55.10% |
+| generic, LTO | `mixed_normalised` | 318.48 (296.29–382.74) | 141.74 (138.63–148.48) | -55.50% |
+| generic, LTO | `mixed_near_atm` | 287.03 (267.14–355.39) | 76.33 (75.19–78.38) | -73.41% |
+| native, LTO | `mixed_full` | 132.42 (129.47–140.26) | 130.29 (128.20–138.15) | -1.61% |
+| native, LTO | `mixed_normalised` | 128.27 (124.62–135.03) | 127.22 (124.53–133.91) | -0.82% |
+| native, LTO | `mixed_near_atm` | 74.83 (74.15–76.69) | 75.67 (74.77–77.26) | +1.13% |
+| generic, no LTO | `mixed_full` | 607.46 (585.31–645.30) | 190.90 (187.70–195.73) | -68.57% |
+| generic, no LTO | `mixed_normalised` | 591.25 (569.74–678.10) | 182.68 (177.34–206.76) | -69.10% |
+| generic, no LTO | `mixed_near_atm` | 310.58 (274.61–362.07) | 84.03 (82.89–91.54) | -72.94% |
+| native, no LTO | `mixed_full` | 388.17 (378.90–420.24) | 178.43 (172.93–201.88) | -54.03% |
+| native, no LTO | `mixed_normalised` | 378.01 (365.84–450.13) | 170.24 (163.41–296.89) | -54.96% |
+| native, no LTO | `mixed_near_atm` | 77.58 (76.92–79.55) | 75.57 (75.06–80.20) | -2.58% |
+
+In the initial 13-case LTO sweep (six blocks), all generic medians
+fell by 39.7–77.7%. Native medians changed by −1.7% to +2.7%.
+The native/LTO central paths have a small cost: a further eight-block
+check at 1,048,576 calls per round gave 68.09 → 68.71 ns for
+`central_deferred` (+0.91%) and 70.22 → 71.57 ns for `central_shape1`
+(+1.92%), both slower in all eight blocks. The initial +2.67% for
+`rank_small2` fell to +0.21% with mixed signs. We do not claim a native
+LTO speedup. With LTO disabled, seven generic categories all improved
+(61–73%), as did both native mixed benchmarks.
+
+The generic benchmark executable grew **825,544 → 901,848 bytes**
+(+9.2%, ELF `.text` 580,806 → 651,718); native grew 770,816 → 771,448
+bytes (`.text` 527,638 → 528,326). These are whole test executables,
+not estimates of an application's marginal size.
+
+The public-builder replay against b0b91cd produced identical positive
+finite outputs on 420,000 stress quotes, 1,100,000 adjacent quotes
+and 2,800 reference inputs in **each** of the generic and native
+release builds. This includes the same two one-ULP reversals noted above.
+Generic release tests passed on rustc 1.89.0 (the SIMD dependency's
+minimum) and 1.100.1. The same generic binary set passed 57 selected
+Experimental/solver tests per QEMU CPU: `Nehalem`, `max`, `max,-fma`
+and `max,-avx2`. AArch64 Linux musl passed 122 tests under QEMU.
+AArch64 Linux GNU, Apple Silicon and wasm32 were cross-built only.
+No timing claim is made for any of those targets.
+
+```sh
+# Use the exe() helper from the preceding example; choose an available core.
+git worktree add --detach ../iv-before-dispatch b0b91cd
+unset RUSTFLAGS CARGO_PROFILE_BENCH_LTO
+# For native set RUSTFLAGS as above. For no LTO export CARGO_PROFILE_BENCH_LTO=off.
+for dir in ../iv-before-dispatch .; do
+  (cd "$dir" && mkdir -p target && cargo bench --locked --features experimental \
+    --bench implied_black_vol_paths --no-run --message-format=json > target/iv-build.jsonl)
+done
+taskset -c 6 python3 benches/study_finish_cost.py --base "$(exe ../iv-before-dispatch)" \
+  --candidate "$(exe .)" --iterations 524288 --rounds 4 --blocks 8 \
+  --cases mixed_full mixed_normalised mixed_near_atm upper_middle large_lower \
+  --output target/iv-dispatch.json
+# Release correctness (not the benchmark profile; requires mpmath).
+cargo test --release --locked --features experimental
+python3 scripts/stress_experimental_market.py --base ../iv-before-dispatch \
+  --neighbors 22000 --require-identical
 ```

@@ -8,6 +8,8 @@ equivalence to the original kernel.
 """
 import hashlib
 
+from experimental_dispatch import restore_inline
+
 BASELINE_SHA256 = '61e04489aa1849afdbabe74273685f0b2062c436035c77c0d4bcae648f5a642f'
 NORMAL_DEGREES = (16, 18, 18, 24)
 CONVERSION_LENGTHS = (12, 11, 9, 7, 5, 3, 1, 0, 0, 0)
@@ -148,6 +150,8 @@ def restore_central_source(source):
     """Restore the exact reviewed edits, rejecting all other mutations."""
     if hashlib.sha256(source.encode()).hexdigest() == BASELINE_SHA256:
         return source
+    source = restore_inline(source, ('normal_deferred', 'normal_polynomial', 'conversion_pair',
+                                     'atm_rational'), ('deferred', 'balanced', 'atm'))
     for old, new in reversed(EDITS):
         assert source.count(new) == 1, ('central source bridge', new)
         source = source.replace(new, old, 1)

@@ -11,6 +11,7 @@ import argparse, csv, hashlib, json, os, re, struct, tomllib
 from math import comb, factorial
 from functools import lru_cache
 import importlib.util, sys
+from experimental_dispatch import binding_bytes, restore_inline
 sys.dont_write_bytecode = True
 
 if not __debug__:
@@ -150,6 +151,7 @@ assert function_body(adaptive_direct_d,'evaluate')==ADAPTIVE_DIRECT_D_SELECTOR.r
 ADAPTIVE_DIRECT_D_TEST_MODULE = '\n#[cfg(test)]\n#[path = "direct_d_adaptive_tests.rs"]\nmod adaptive_tests;\n'
 assert adaptive_direct_d.endswith(ADAPTIVE_DIRECT_D_TEST_MODULE), 'adaptive component-test module missing'
 restored_direct_d=adaptive_direct_d.removesuffix(ADAPTIVE_DIRECT_D_TEST_MODULE)
+restored_direct_d=restore_inline(restored_direct_d, ('base', 'odd_series'))
 restored_direct_d=replace_once(restored_direct_d,
     '''        // The D0 coefficient dominates the product (see the FastTwoSum check).
         err += (product - (sum - c[i])) + LOW[k][i];
@@ -177,7 +179,7 @@ for key,want in source_bindings.items():
     elif key=='src/experimental/small/direct_d.rs':
         value=restored_direct_d.encode()
     else:
-        value=(SOURCE/key).read_bytes()
+        value=binding_bytes(SOURCE/key)
     got=hashlib.sha256(value).hexdigest()
     assert got==want, ('source binding mismatch',key,got,want)
 
