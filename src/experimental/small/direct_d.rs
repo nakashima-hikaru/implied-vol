@@ -417,8 +417,8 @@ fn base(h: Pair) -> Pair {
         let product = p * x.hi;
         let mut err = fma(p, x.hi, -product) + p * x.lo;
         let sum = product + c[i];
-        let z = sum - product;
-        err += ((product - (sum - z)) + (c[i] - z)) + LOW[k][i];
+        // The D0 coefficient dominates the product (see the FastTwoSum check).
+        err += (product - (sum - c[i])) + LOW[k][i];
         lo = fma(lo, x.hi, err);
         p = sum;
     }

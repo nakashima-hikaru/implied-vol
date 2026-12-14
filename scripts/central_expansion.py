@@ -115,6 +115,32 @@ EDITS = (
     let mut y = conversion_6[7];
     for i in (0..6).rev() {''',
     ),
+    (
+        '''    let v = s - a.hi;
+    Pair::new(s, ((a.hi - (s - v)) + (b.hi - v)) + (a.lo + b.lo))
+''',
+        '    Pair::new(s, sum_error(a.hi, b.hi, s) + (a.lo + b.lo))\n',
+    ),
+    (
+        '''    let z = s - p;
+    let es = (p - (s - z)) + (c.hi - z);
+''',
+        '''    // FastTwoSum: |x.hi| <= 0.051 in the sinhc expansion.
+    let es = p - (s - c.hi);
+''',
+    ),
+    (
+        '''    let c = rawsum(Pair::from(1.0), rawmul(w, Pair::from(y)));
+    renorm(rawmul(u, c)).value()
+''',
+        '''    // |w*C| < 1; applying renorm before the last sum would round
+    // the same exact value back to its already-rounded high part.
+    let wc = rawmul(w, Pair::from(y));
+    let hi = 1.0 + wc.hi;
+    let c = Pair::new(hi, (wc.hi - (hi - 1.0)) + wc.lo);
+    rawmul(u, c).value()
+''',
+    ),
 )
 
 

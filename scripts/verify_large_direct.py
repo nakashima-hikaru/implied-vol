@@ -151,6 +151,27 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def normal_solve_source(current):
+    # The archived proof only covers normal positive b and 10 < a < 1417.
+    # On this domain every subnormal arm is dead. Match the complete dispatch
+    # and both live expressions, then inline the shared iteration verbatim.
+    solve = canonical(function_body(current, 'solve'))
+    solve = replace_once(solve,
+        'letsubnormal=b.is_subnormal();letlimit=ifsubnormal{1489.0}else{1417.0};'
+        'if!(a>10.0&&a<limit&&b.is_finite()&&b>0.0)',
+        'if!(a>10.0&&a<1417.0&&b.is_normal()&&b>0.0&&a.is_finite())')
+    solve = replace_once(solve,
+        'letlog_b=ifsubnormal{logdd(dd(b))}else{log_positive_normal_price(b)};letell=add(log_b,',
+        'letell=add(log_positive_normal_price(b),')
+    solve = replace_once(solve,
+        'letbs=ifsubnormal{scalbn(b*18014398509481984.0,k-54)}else{scalbn(b,k)};',
+        'letbs=scalbn(b,k);')
+    iteration = canonical(function_body(current, 'solve_target'))
+    header = 'fnsolve_target(a:f64,target:DD,upper:bool)->f64{'
+    assert iteration.startswith(header), 'unexpected shared iteration signature'
+    return replace_once(solve, 'solve_target(a,target,upper)}', iteration[len(header):])
+
+
 def upward(q, precision=512):
     """Directed rational rounding to at least precision significant bits."""
     q = F(q)
@@ -765,7 +786,9 @@ def main():
     # Retain the full integer implementation, not merely its caller hashes.
     def integer_source(text):
         return canonical(text[text.index('struct U256'):text.index('fn reduced_grid')])
-    assert integer_source(current) == integer_source(original)
+    kernel = replace_once(integer_source(current),
+        '#[allow(clippy::needless_range_loop,reason="preservethesource-boundintegerkernel")]', '')
+    assert kernel == integer_source(original)
     assert canonical(function_body(current, 'finish_direct')) == canonical(FINISH_SOURCE), 'unmodeled direct finalizer source'
     precise = canonical(function_body(current, 'precise'))
     precise = replace_once(precise,
@@ -801,7 +824,7 @@ def main():
     assert bits(shared, 'M_COEFF_HI') == old_bits[::2]
     assert bits(shared, 'M_COEFF_LO') == [old_bits[2*(25*k+j)+1] for k in range(44) for j in range(3)]
 
-    solve = canonical(function_body(current, 'solve'))
+    solve = normal_solve_source(current)
     matched_gate = re.search(r'pe.residual.hi.abs\(\)<=f64::from_bits\((0x[0-9a-f]+)\)', solve)
     assert matched_gate
     gate_bits = int(matched_gate.group(1), 16)

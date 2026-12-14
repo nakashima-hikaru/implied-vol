@@ -8,6 +8,10 @@ pub trait MulAddSelected {
 
 #[cfg(not(feature = "fma"))]
 #[inline]
+#[allow(
+    clippy::suboptimal_flops,
+    reason = "the non-FMA policy deliberately does not force fusion"
+)]
 const fn mul_add_fast(x: f64, a: f64, b: f64) -> f64 {
     x * a + b
 }

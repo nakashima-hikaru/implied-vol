@@ -27,9 +27,11 @@ else:
     small, constants, metadata = seeds.restore_and_validate(small, constants, reference)
     reduced_small, (reduced_constants, _) = seeds.reduce_small(small), seeds.reduced_constants(constants)
 if args.check:
-    assert small_path.read_text() == reduced_small
+    assert seeds.before_packing(small_path.read_text()) == reduced_small
     assert constants_path.read_text() == reduced_constants
 else:
+    if seeds.before_packing(small_path.read_text()) != small_path.read_text():
+        parser.error("refusing to overwrite later solver changes; use --check")
     small_path.write_text(reduced_small)
     constants_path.write_text(reduced_constants)
 degree_counts = {}

@@ -300,3 +300,52 @@ fn seeded_wide_exponent_grid_preserves_source_bits() {
     }
     assert_eq!(checked, 300_000);
 }
+
+// Freeze Knuth TwoSum here rather than using the optimized Pair functions
+// on both sides of an equivalence check.
+#[test]
+fn fast_two_sum_matches_the_previous_residual_and_scalar_renormalization() {
+    let check = |a: f64, b: f64| {
+        let s = a + b;
+        if !s.is_finite() {
+            return;
+        }
+        let z = s - a;
+        let error = (a - (s - z)) + (b - z);
+        assert_eq!(super::sum_error(a, b, s).to_bits(), error.to_bits());
+        let e = error + 0.0;
+        let h = s + e;
+        let pair = super::renormalize(a, b);
+        assert_eq!(pair.hi.to_bits(), h.to_bits());
+        assert_eq!(pair.lo.to_bits(), ((s - h) + e).to_bits());
+    };
+    let edges = [
+        0.,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE.next_down(),
+        f64::MIN_POSITIVE,
+        f64::EPSILON / 2.,
+        1.,
+        1.0_f64.next_up(),
+        f64::MAX,
+    ];
+    for x in edges {
+        for y in edges {
+            for a in [x, -x] {
+                for b in [y, -y] {
+                    check(a, b);
+                }
+            }
+        }
+    }
+    let mut state = 0x16a9_53ab_19be_15c3_u64;
+    let mut draw = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        f64::from_bits(state)
+    };
+    for _ in 0..100_000 {
+        check(draw(), draw());
+    }
+}

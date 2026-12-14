@@ -12,6 +12,7 @@ use crate::experimental::lanes::F64x2;
 use crate::experimental::math::inverse_norm_cdf;
 use crate::experimental::mills_constants::{M_COEFF_HI, M_COEFF_LO};
 use constants::*;
+pub(super) use upper::market_upper;
 
 #[derive(Clone, Copy, Debug)]
 struct Pair {
@@ -34,11 +35,20 @@ impl Pair {
 fn fma(a: f64, b: f64, c: f64) -> f64 {
     a.mul_add(b, c)
 }
+// FastTwoSum after selecting the larger magnitude. There is no
+// assumption on operand order, including after cancellation or underflow.
+#[inline]
+fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    if a.abs() >= b.abs() {
+        (a - sum) + b
+    } else {
+        (b - sum) + a
+    }
+}
 #[inline]
 fn add(a: Pair, b: Pair) -> Pair {
     let s = a.hi + b.hi;
-    let z = s - a.hi;
-    let e = ((a.hi - (s - z)) + (b.hi - z)) + (a.lo + b.lo);
+    let e = sum_error(a.hi, b.hi, s) + (a.lo + b.lo);
     let h = s + e;
     Pair::new(h, (s - h) + e)
 }
@@ -46,19 +56,26 @@ fn add(a: Pair, b: Pair) -> Pair {
 fn sub(a: Pair, b: Pair) -> Pair {
     add(a, Pair::new(-b.hi, -b.lo))
 }
+// The TwoSum residual already rounds back to the same high component.
+// Adding +0.0 reproduces the old second pass's signed-zero convention.
+#[inline]
+fn renormalize(hi: f64, lo: f64) -> Pair {
+    let s = hi + lo;
+    Pair::new(s + 0.0, sum_error(hi, lo, s))
+}
 #[inline]
 fn mul(a: Pair, b: Pair) -> Pair {
     let h = a.hi * b.hi;
     let l = fma(a.hi, b.hi, -h);
     let l = fma(a.hi, b.lo, l);
     let l = fma(a.lo, b.hi, l);
-    add(Pair::from(h), Pair::from(l + a.lo * b.lo))
+    renormalize(h, l + a.lo * b.lo)
 }
 #[inline]
 fn div(a: Pair, b: Pair) -> Pair {
     let h = a.hi / b.hi;
     let r = sub(a, mul(Pair::from(h), b));
-    add(Pair::from(h), Pair::from((r.hi + r.lo) / b.hi))
+    renormalize(h, (r.hi + r.lo) / b.hi)
 }
 #[inline]
 fn scale(a: Pair, b: f64) -> Pair {
@@ -68,7 +85,7 @@ fn scale(a: Pair, b: f64) -> Pair {
     let hi = a.hi * b;
     let lo = fma(a.hi, b, -hi);
     let lo = fma(a.lo, b, lo);
-    add(Pair::from(hi), Pair::from(lo))
+    renormalize(hi, lo)
 }
 
 // A binary64 square has at most 106 exact significand bits.
@@ -126,8 +143,9 @@ fn single_mills(xx: Pair, n: usize) -> Pair {
         let prod = p * x.hi;
         let mut err = fma(p, x.hi, -prod) + p * x.lo;
         let sm = prod + c[i];
-        let z = sm - prod;
-        err += ((prod - (sm - z)) + (c[i] - z)) + cl[i];
+        // Here h >= 0. Coefficient dominance in these three stages
+        // is checked by scripts/verify_experimental_fastsum.py.
+        err += (prod - (sm - c[i])) + cl[i];
         lo = fma(lo, x.hi, err);
         p = sm;
     }
@@ -158,8 +176,14 @@ fn dual_mills(x: Pair, y: Pair, sum: bool) -> Pair {
         let prod = p * h;
         let err = p.mul_add(h, -prod) + p * l;
         let sm = prod + c;
-        let z = sm - prod;
-        let err = err + (((prod - (sm - z)) + (c - z)) + cl);
+        // In the first seven rows the dominance bound can fail.
+        let es = if kx >= 7 && ky >= 7 {
+            prod - (sm - c)
+        } else {
+            let z = sm - prod;
+            (prod - (sm - z)) + (c - z)
+        };
+        let err = err + (es + cl);
         lo = lo.mul_add(h, err);
         p = sm;
     }
@@ -213,7 +237,7 @@ fn finish(a: f64, b: f64, s: f64) -> f64 {
     // Since the other high factor is exactly one and ev is finite and
     // positive, the generic twofold product reduces to this TwoSum.
     // Its coefficient rounding matches the old FMA with a zero addend.
-    let exp_pair = add(Pair::from(ev), Pair::from(ev * exponent.lo));
+    let exp_pair = renormalize(ev, ev * exponent.lo);
     let v = mul(
         exp_pair,
         Pair::new(

@@ -8,10 +8,11 @@
 //!
 //! The inputs are `a = abs(ln(F/K))` and the undiscounted out-of-the-money
 //! option price divided by `sqrt(F*K)`. The result is **total** volatility,
-//! `sigma * sqrt(T)`. Market normalization is the caller's responsibility.
+//! `sigma * sqrt(T)`. The full builder uses a separate market-price route
+//! when rounding to the normalized coordinates would lose information.
 //!
 //! The numerical contract targets finite `a >= 0` and positive normal prices
-//! below the exact cap `exp(-a/2)`. The original specialized tiny-price paths
+//! below the exact cap `exp(-a/2)`. Specialized tiny-price paths
 //! are retained, but a uniform contract for all subnormal prices is not claimed.
 //! Uses its own math functions, explicit fused multiply-add, and the platform's
 //! standard math library. These fused operations are retained independently of
@@ -51,6 +52,7 @@ mod lanes;
 mod large;
 mod large_constants;
 mod lbr_fallback;
+pub(crate) mod market;
 mod math;
 mod mills_constants;
 mod small;

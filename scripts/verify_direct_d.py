@@ -150,6 +150,13 @@ assert function_body(adaptive_direct_d,'evaluate')==ADAPTIVE_DIRECT_D_SELECTOR.r
 ADAPTIVE_DIRECT_D_TEST_MODULE = '\n#[cfg(test)]\n#[path = "direct_d_adaptive_tests.rs"]\nmod adaptive_tests;\n'
 assert adaptive_direct_d.endswith(ADAPTIVE_DIRECT_D_TEST_MODULE), 'adaptive component-test module missing'
 restored_direct_d=adaptive_direct_d.removesuffix(ADAPTIVE_DIRECT_D_TEST_MODULE)
+restored_direct_d=replace_once(restored_direct_d,
+    '''        // The D0 coefficient dominates the product (see the FastTwoSum check).
+        err += (product - (sum - c[i])) + LOW[k][i];
+''',
+    '''        let z = sum - product;
+        err += ((product - (sum - z)) + (c[i] - z)) + LOW[k][i];
+''')
 restored_direct_d=replace_once(restored_direct_d,ADAPTIVE_DIRECT_D_SELECTOR,BASELINE_DIRECT_D_SELECTOR)
 restored_direct_d=replace_once(restored_direct_d,'DEGREE: [u8; 17]','DEGREE: [usize; 17]')
 restored_direct_d=replace_once(restored_direct_d,'let n = usize::from(DEGREE[k]);','let n = DEGREE[k];')

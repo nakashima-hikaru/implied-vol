@@ -487,6 +487,23 @@ def reduce_small(source):
     return source
 
 
+def before_packing(small):
+    """Unpack only the byte-bound rank-three source, after the finish edits."""
+    from verify_finish_scalar_bridge import PINNED_SMALL_GIT_BLOB, git_blob_sha, restore_source
+    if "mod finish_optimization_tests;" in small:
+        try:
+            small = restore_source(small)
+        except ValueError as exc:
+            raise AssertionError("unexpected common-finish source") from exc
+    if "mod rank3_tests;" in small:
+        assert git_blob_sha(small.encode()) == PINNED_SMALL_GIT_BLOB, "unreviewed rank packing"
+        small = replace_once(small, "#[cfg(test)]\nmod rank3_tests;\n", "")
+        start = small.index("fn rank_seed_shape<")
+        stop = small.index("\n#[inline]\nfn wing_raw", start)
+        small = small[:start] + ADAPTIVE_RUNTIME[ADAPTIVE_RUNTIME.index("fn rank_seed_shape<"):] + small[stop:]
+    return small
+
+
 def restore_and_validate(small, constants, reference):
     """Regenerate every degree/coefficient and restore reviewed baseline hashes.
 
@@ -505,7 +522,7 @@ def restore_and_validate(small, constants, reference):
     assert sha256(restored_constants) == BASELINE_CONSTANTS_SHA256, 'non-seed constant change'
     expected, metadata = reduced_constants(restored_constants)
     assert constants == expected, 'candidate differs from exact adaptive Chebyshev reduction'
-    restored_small = replace_once(small, ADAPTIVE_RUNTIME, ORIGINAL_RUNTIME)
+    restored_small = replace_once(before_packing(small), ADAPTIVE_RUNTIME, ORIGINAL_RUNTIME)
     for old, new in reversed(CALL_EDITS + CENTRAL_GUARD_EDITS + TEST_EDITS):
         restored_small = replace_once(restored_small, new, old)
     assert sha256(restored_small) == BASELINE_SMALL_SHA256, 'non-adaptive small-kernel change'

@@ -22,7 +22,89 @@ def replace_once(source, old, new, name):
     return source.replace(old, new, 1)
 
 
+FASTSUM_EDITS = (
+    (
+        '',
+        'pub(super) use upper::market_upper;\n',
+    ),
+    (
+        '',
+        '''// FastTwoSum after selecting the larger magnitude. There is no
+// assumption on operand order, including after cancellation or underflow.
+#[inline]
+fn sum_error(a: f64, b: f64, sum: f64) -> f64 {
+    if a.abs() >= b.abs() {
+        (a - sum) + b
+    } else {
+        (b - sum) + a
+    }
+}
+''',
+    ),
+    (
+        '''    let z = s - a.hi;
+    let e = ((a.hi - (s - z)) + (b.hi - z)) + (a.lo + b.lo);
+''',
+        '    let e = sum_error(a.hi, b.hi, s) + (a.lo + b.lo);\n',
+    ),
+    (
+        '',
+        '''// The TwoSum residual already rounds back to the same high component.
+// Adding +0.0 reproduces the old second pass's signed-zero convention.
+#[inline]
+fn renormalize(hi: f64, lo: f64) -> Pair {
+    let s = hi + lo;
+    Pair::new(s + 0.0, sum_error(hi, lo, s))
+}
+''',
+    ),
+    (
+        '    add(Pair::from(h), Pair::from(l + a.lo * b.lo))\n',
+        '    renormalize(h, l + a.lo * b.lo)\n',
+    ),
+    (
+        '    add(Pair::from(h), Pair::from((r.hi + r.lo) / b.hi))\n',
+        '    renormalize(h, (r.hi + r.lo) / b.hi)\n',
+    ),
+    (
+        '    add(Pair::from(hi), Pair::from(lo))\n',
+        '    renormalize(hi, lo)\n',
+    ),
+    (
+        '''        let z = sm - prod;
+        err += ((prod - (sm - z)) + (c[i] - z)) + cl[i];
+''',
+        '''        // Here h >= 0. Coefficient dominance in these three stages
+        // is checked by scripts/verify_experimental_fastsum.py.
+        err += (prod - (sm - c[i])) + cl[i];
+''',
+    ),
+    (
+        '''        let z = sm - prod;
+        let err = err + (((prod - (sm - z)) + (c - z)) + cl);
+''',
+        '''        // In the first seven rows the dominance bound can fail.
+        let es = if kx >= 7 && ky >= 7 {
+            prod - (sm - c)
+        } else {
+            let z = sm - prod;
+            (prod - (sm - z)) + (c - z)
+        };
+        let err = err + (es + cl);
+''',
+    ),
+    (
+        '    let exp_pair = add(Pair::from(ev), Pair::from(ev * exponent.lo));\n',
+        '    let exp_pair = renormalize(ev, ev * exponent.lo);\n',
+    ),
+)
+
+
 def restore_source(source):
+    # This also binds the temporary quantities and row test, not merely
+    # which functions call an otherwise unverified helper.
+    for old, new in FASTSUM_EDITS:
+        source = replace_once(source, new, old, "FastTwoSum and market export")
     source = replace_once(
         source,
         "#[cfg(test)]\nmod finish_optimization_tests;\n",

@@ -9,8 +9,11 @@ and `calculate_explicit()` are separate from Black solver selection.
 
 For the normalized Black problem, log-moneyness is `x=ln(F/K)`, normalized OTM
 price is `b=price/sqrt(F*K)`, and total volatility is `s=sigma*sqrt(T)`.
-The mathematical price cap is `exp(-abs(x)/2)`. Full builders validate prices,
-normalize inputs, and annualize the result after inversion.
+The mathematical price cap is `exp(-abs(x)/2)`. Full builders validate prices
+and annualize after inversion. Experimental can instead retain the quoted
+distance to a market boundary, avoiding information loss when the normalized
+price is rounded. See [market inversion and FastTwoSum](experimental-market.md)
+for the algorithms, adversarial cases, timing and scope of the source checks.
 
 Hybrid, Jaeckel, and FlashIv classify against a rounded price cap. A price
 equal to a rounded-down cap can therefore return infinity even when its exact

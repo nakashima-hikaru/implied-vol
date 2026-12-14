@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Regenerate the two reference arrays in tests/experimental_market.rs (mpmath).
+
+Use exact binary64 inputs and an independent erfc bisection, not the Rust
+pricer or a Newton seed from the solver being tested.
+"""
+from math import inf, nextafter, ulp
+from struct import pack, unpack
+import sys
+
+import mpmath as mp
+
+U = ulp(0.0)
+MARKET = [
+    (100., 100., nextafter(100., 0.), 1.),
+    (100., 102., nextafter(100., 0.), 1.),
+    (100., 90., nextafter(100., 0.), 0.25),
+    (3.893778608799509e155, 3.893778608799509e155, nextafter(3.893778608799509e155, 0.), 1.),
+    (1.1076269834411833e-156, 1.496410029136736e-152, 1.1076269834411832e-156, 1.),
+    (1., .3, nextafter(1.-.3, inf), 1.),
+    (1., 1.e-12, nextafter(1.-1.e-12, inf), .1),
+    (1., 1.2, .01, 0.5),
+    (1., nextafter(1., inf), U, 1.),
+    (nextafter(sys.float_info.max, 0.), sys.float_info.max, U, 1.),
+    (1.e-300, 1.e300, 1.e-321, 1.),
+    (1.e280, 1.e300, 1.e-321, 1.),
+    (1.e308, 1.e308, 1.e-17, 1.e-100),
+    (1.e308, 1.e308, 1.e-27, U),
+    (1.e-315, 1.e308, 1.e-317, 1.),
+    (2*U, sys.float_info.max, U, 1.),
+    (3*U, 7*U, U, 1.),
+    (5*U, 9*U, 4*U, 1.),
+    (1., 1., 1.e-308, 1.),
+    (1., nextafter(1., inf), 1.e-308, 1.),
+    (1., 1.e110, .5, 1.),
+]
+NORMAL = [(nextafter(10., inf), U), (23., U), (1417., U), (1488., U),
+          (1488.8801438427624, U), (100., nextafter(sys.float_info.min, 0.))]
+
+
+def root(quote, dps):
+    with mp.workdps(dps):
+        if len(quote) == 4:
+            f, k, p, t = map(mp.mpf, quote)
+            a = abs(mp.log(f/k))
+            b = (p-max(f-k, 0))/min(f, k)
+        else:
+            a, b = map(mp.mpf, quote)
+            b *= mp.exp(a/2)
+            t = mp.mpf(1)
+        assert 0 < b < 1
+        if a == 0:
+            # erf(s/sqrt(8)) = price / forward.
+            return float(mp.erfinv(b) * mp.sqrt(8/t))
+        lo, hi, sqrt2, ratio = mp.mpf(0), mp.mpf(128), mp.sqrt(2), mp.exp(a)
+        for _ in range(192):
+            s = (lo+hi)/2
+            d = a/s
+            price = (mp.erfc((d-s/2)/sqrt2)-ratio*mp.erfc((d+s/2)/sqrt2))/2
+            if price < b:
+                lo = s
+            else:
+                hi = s
+        assert float(lo/mp.sqrt(t)) == float(hi/mp.sqrt(t))
+        return float(lo/mp.sqrt(t))
+
+
+def bits(value):
+    return '0x%016x' % unpack('>Q', pack('>d', value))[0]
+
+
+for name, cases in (('MARKET', MARKET), ('NORMAL', NORMAL)):
+    print(f'#[rustfmt::skip]\nconst {name}: &[[u64; {len(cases[0])+1}]] = &[')
+    for row in cases:
+        vol = root(row, 100)
+        assert vol > 0 and vol == root(row, 180)
+        print('    ['+', '.join(map(bits, (*row, vol)))+'],')
+    print('];\n')

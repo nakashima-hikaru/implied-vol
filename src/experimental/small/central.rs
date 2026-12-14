@@ -3,8 +3,7 @@ use super::*;
 #[inline]
 fn rawsum(a: Pair, b: Pair) -> Pair {
     let s = a.hi + b.hi;
-    let v = s - a.hi;
-    Pair::new(s, ((a.hi - (s - v)) + (b.hi - v)) + (a.lo + b.lo))
+    Pair::new(s, sum_error(a.hi, b.hi, s) + (a.lo + b.lo))
 }
 #[inline]
 fn rawmul(a: Pair, b: Pair) -> Pair {
@@ -26,8 +25,8 @@ fn step(a: Pair, x: Pair, c: Pair) -> Pair {
     let p = a.hi * x.hi;
     let ep = fma(a.hi, x.hi, -p);
     let s = p + c.hi;
-    let z = s - p;
-    let es = (p - (s - z)) + (c.hi - z);
+    // FastTwoSum: |x.hi| <= 0.051 in the sinhc expansion.
+    let es = p - (s - c.hi);
     let e = fma(a.lo, x.hi, fma(a.hi, x.lo, (ep + es) + c.lo));
     Pair::new(s, e)
 }
@@ -204,8 +203,12 @@ pub(super) fn deferred(a: f64, b: f64) -> f64 {
     for i in (0..6).rev() {
         y = fma(y, a2.hi, rows[i]);
     }
-    let c = rawsum(Pair::from(1.0), rawmul(w, Pair::from(y)));
-    renorm(rawmul(u, c)).value()
+    // |w*C| < 1; applying renorm before the last sum would round
+    // the same exact value back to its already-rounded high part.
+    let wc = rawmul(w, Pair::from(y));
+    let hi = 1.0 + wc.hi;
+    let c = Pair::new(hi, (wc.hi - (hi - 1.0)) + wc.lo);
+    rawmul(u, c).value()
 }
 
 #[inline]

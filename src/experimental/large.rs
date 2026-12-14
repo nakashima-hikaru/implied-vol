@@ -1,4 +1,4 @@
-//! experimental large-moneyness route (10 < a < 1417), with two independent SIMD lanes.
+//! experimental large-moneyness and market log-target route, with two independent SIMD lanes.
 //! Compensated rounding points are preserved; inverse-normal seeds use fused Horner.
 use crate::experimental::lanes::F64x2;
 use crate::experimental::large_constants::{ASYM, CAP_TABLE, EXP_C, LN2, LOGK};
@@ -87,8 +87,8 @@ fn frexp(x: f64) -> (f64, i32) {
 
 #[inline]
 fn scalbn(x: f64, n: i32) -> f64 {
-    // Calls below only scale a normal price upward by at most 1021, or a
-    // small nonnegative integer downward by fewer than 249 binary powers.
+    // Subnormal prices have already been scaled up by 2^54, so the
+    // residual exponent also fits a single normal power of two.
     debug_assert!((-1022..=1023).contains(&n));
     x * f64::from_bits(((n + 1023) as u64) << 52)
 }
@@ -431,10 +431,19 @@ fn eval_fast(a: f64, x: f64, target: f64, upper: bool) -> Eval {
 
 /// experimental defaults: early precise handoff, log seed, scalar finish and transport.
 pub(crate) fn solve(a: f64, b: f64) -> f64 {
-    if !(a > 10.0 && a < 1417.0 && b.is_normal() && b > 0.0 && a.is_finite()) {
+    // Any positive binary64 b is at least 2^-1074. Consequently
+    // -2 log(b) <= 2148 log(2) < 1489, even for a subnormal quote.
+    let subnormal = b.is_subnormal();
+    let limit = if subnormal { 1489.0 } else { 1417.0 };
+    if !(a > 10.0 && a < limit && b.is_finite() && b > 0.0) {
         return f64::NAN;
     }
-    let ell = add(log_positive_normal_price(b), dd(a / 2.0));
+    let log_b = if subnormal {
+        logdd(dd(b))
+    } else {
+        log_positive_normal_price(b)
+    };
+    let ell = add(log_b, dd(a / 2.0));
     let upper = ell.hi > -0.6;
     let mut target = ell;
     if upper {
@@ -443,7 +452,12 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
             target = logdd(two(-e, -e.mul_add(ell.lo, ell.lo)));
         } else {
             let k = (a / (2.0 * LN2.hi)) as i32 - 1;
-            let bs = scalbn(b, k);
+            // k can reach 1073 only on the subnormal-price extension.
+            let bs = if subnormal {
+                scalbn(b * 18014398509481984.0, k - 54)
+            } else {
+                scalbn(b, k)
+            };
             if !(bs > 0.0 && bs < 1.0 && bs.is_finite()) {
                 return f64::NAN;
             }
@@ -468,6 +482,71 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
             return f64::NAN;
         }
     }
+    solve_target(a, target, upper)
+}
+
+/// In the full API use the observed, unnormalized distance to the nearer
+/// boundary. The two market quotes to be divided may span more than 1074
+/// binades, so subtract their compensated logarithms instead.
+pub(super) fn market(a: f64, tv: f64, gap: f64, cap: f64) -> f64 {
+    let upper = gap < tv;
+    let amount = if upper { gap } else { tv };
+    let target = sub(logdd(dd(amount)), logdd(dd(cap)));
+    if !upper && target.hi <= -690.0 {
+        return extreme_lower(a, target);
+    }
+    solve_target(a, target, upper)
+}
+
+/// Invert the deep lower tail without exponentiating a log price or
+/// subtracting nearly equal Mills ratios. See docs/experimental-market.md.
+#[cold]
+fn extreme_lower(a: f64, target: DD) -> f64 {
+    let loss = -val(target);
+    // X = a/s - s/2, Y = sqrt(X^2+2a), s = Y-X.
+    // log(tv/m) = -X^2/2 - log(sqrt(2*pi)) + log(M(X)-M(Y)).
+    // For loss >= 690 in the full API, X>32 and a>=2^-54.
+    let mut x = (2.0 * loss).sqrt();
+    for _ in 0..6 {
+        debug_assert!(x >= 32.0 && x <= 55.0);
+        let y = x.mul_add(x, 2.0 * a).sqrt();
+        let s = 2.0 * a / (x + y);
+        let u = 1.0 / x;
+        let v = 1.0 / y;
+        // (M(X)-M(Y))/(u-v): divide the odd asymptotic series
+        // term by term using the complete homogeneous polynomials.
+        let mut poly = 1.0_f64;
+        let mut power = v;
+        let mut coeff = 1.0;
+        let mut p = 1.0;
+        for j in 1..=10 {
+            poly = poly.mul_add(u, power);
+            power *= v;
+            poly = poly.mul_add(u, power);
+            power *= v;
+            coeff *= -f64::from(2 * j - 1);
+            p = coeff.mul_add(poly, p);
+        }
+        // d log(tv/m)/dX = -X/p.
+        let d = s * u * v * p;
+        let r = (-0.5 * x).mul_add(x, loss) + d.ln() - LOGK.hi;
+        if r.abs() <= 1.0 / 262144.0 {
+            let (y, s, xh, xl) = geometry(a, -x);
+            let pe = Precise {
+                residual: residual(xh, xl, dd(d), target),
+                y,
+                s,
+                lambda: p * u * v,
+            };
+            return finish_direct(-x, pe);
+        }
+        x += r * p / x;
+    }
+    f64::NAN
+}
+
+/// x = s/2-a/s; the target is log(price/cap) below, log(gap/cap) above.
+fn solve_target(a: f64, target: DD, upper: bool) -> f64 {
     let q = inverse_log_probability(val(target));
     let mut x = if upper { -q } else { q };
     let mut left = if upper { 0.0 } else { -40.0 };
@@ -544,6 +623,10 @@ fn finish_direct(x: f64, pe: Precise) -> f64 {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct U256([u64; 4]);
 
+#[allow(
+    clippy::needless_range_loop,
+    reason = "preserve the source-bound integer kernel"
+)]
 impl U256 {
     fn one() -> Self {
         Self([0, 0, 0, 1u64 << 56])
