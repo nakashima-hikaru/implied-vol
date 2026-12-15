@@ -203,7 +203,9 @@ a universal accuracy guarantee for any solver or custom function provider.
 
 ## Conditional precision bounds
 
-Experimental's AS1 component has a conditional bound `rho_AS1<0.916169`.
+The [centered AS1 residual](experimental-as1.md) has a conditional
+bound `rho_J<2/3` on that accepted normalized path. It replaces the
+previous AS1 calculation and its separate bound.
 Before the Gaussian change, common finish paths had conditional bounds
 below `0.594` for wing, `0.885` for small-rank and `0.786` for finite-rank.
 These are **not** bounds for the current common finish. Its new
@@ -226,7 +228,9 @@ unfinished; conditional component proofs and finite testing are distinct
 evidence.
 
 `scripts/verify_as1_atan.py` checks the represented AS1 polynomial and its
-source-order rounding bound. `scripts/verify_direct_d.py --reference-root PATH`
+source-order rounding bound. The standalone `scripts/verify_as1_tail.py`
+checks the seed interval, quadrature, residual and AS1 inverse budgets.
+`scripts/verify_direct_d.py --reference-root PATH`
 checks the D0 polynomial, analytic moment tails, source-order recurrence
 rounding, and the cubic correction with the required certificates in an
 `implied-black-volatility` checkout. An exact rational identity relates the

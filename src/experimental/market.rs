@@ -49,8 +49,10 @@ pub(crate) fn invert(price: f64, f: f64, k: f64, t: f64, cap: f64, intrinsic: f6
             if a == 0.0 {
                 return Some(microscopic_atm(tv, m, t));
             }
-            // Since a<=10, b<2^-1022 forces log(tv/m) < -700.
-            large::market(a, tv, gap, m)
+            // Here tv > 0, f != k and sqrt(f)*sqrt(k) is normal:
+            // for subnormal m and a <= 10, even the smallest positive
+            // quote normalizes above 2^-61.
+            small::market_tail(a, tv, f.sqrt() * k.sqrt())
         } else {
             let total = small::solve(a, b);
             if total.is_finite() && gap <= m * (limit + 16.0 * f64::EPSILON) {

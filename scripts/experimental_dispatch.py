@@ -67,8 +67,11 @@ def restore_small(source):
     source = unwrap(source, 'adaptive_rank_seed',
                     't: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64',
                     't, degrees, x, y')
+    # AS1 now shares its CPU gate with the scaled market entry point.
+    # Its own checker binds the new code; remove only the exact re-export.
+    source = once(source, 'pub(super) use central::market_tail;\n', '')
     for call in ('tensor_seed::<7, 9>(&WING_PACKED[k], x, y)', 'central::atm(b)',
-                 'central::balanced(a, b)', 'central::deferred(a, b)',
+                 'central::deferred(a, b)',
                  'upper::small_upper(a, b)', 'upper::wide_upper(a, b, cap)'):
         source = once(source, f'fma_kernel!({call})', call)
     return source

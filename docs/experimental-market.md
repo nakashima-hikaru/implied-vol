@@ -40,9 +40,13 @@ positive time value:
   `s=sqrt(2*pi)*beta*(1+O(beta^2))` with a `2^600` scale carried through
   annualization; even when total volatility rounds to zero the annualized
   result may be representable.
-* For `a>10`, subnormal-unit upper tails and non-ATM quotes whose beta
-  would be subnormal or zero, build the log target from the smaller of
-  `g,v` and `m`. Subtract compensated logs rather than forming their ratio.
+* For `0<a<=10` and beta below the normal range (including rounded zero),
+  divide the time-value and scale mantissas, carrying the exponent
+  separately. This keeps the [same AS1 inverse](experimental-as1.md)
+  on both sides of the smallest normal beta.
+* For `a>10` or subnormal-unit upper tails, build the log target from
+  the smaller of `g,v` and `m`. Subtract compensated logs rather than
+  forming their ratio.
   The log solver reuses the existing safeguarded iteration when in range.
   The normalized route also accepts positive subnormal beta for `a>10`:
   now `a<2148 log(2)<1489` is necessary. Shift beta by 54 bits before
@@ -179,9 +183,11 @@ inputs include very ill-conditioned near-cap inversions and do not
 represent their frequency in practice. The six original adjacent-price
 streams (1,100,000 **quotes**) went from two one-ULP declines to zero;
 an additional 198,000 quotes at the half-cap seam went from five to zero.
-**Not globally monotone:** a separate probe still finds a one-ULP decline
-in the unchanged AS1 route, e.g. `a=9.891304723403112`, from the predecessor
-of `beta=2.0140255495267617e-16` to that beta.
+That change left a one-ULP decline in the separate AS1 route, e.g.
+`a=9.891304723403112`, from the predecessor of `beta=2.0140255495267617e-16`
+to that beta. The subsequent [centered AS1 correction](experimental-as1.md)
+fixes this example and all observed reversals in the recorded sweeps.
+This is not a proof of global monotonicity.
 
 ```sh
 git worktree add --detach ../iv-dispatch b605ce9

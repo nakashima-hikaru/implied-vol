@@ -4,7 +4,7 @@
 Only the standard library is required. Numerical Remez fitting is optional and
 is not used as proof. This checker proves approximation of atan(sqrt(q))/sqrt(q)
 with an alternating integral series and Bernstein hulls of an exact polynomial.
-It separately bounds the five source FMA roundings under RN-even/gradual
+It separately bounds the four tail FMA roundings under RN-even/gradual
 underflow; the full AS1 correction remains a separate conditional certificate.
 """
 import argparse, hashlib, json, math, re, struct
@@ -22,9 +22,15 @@ BITS = (0x3ff0000000000000, 0xbfd5555555554dde, 0x3fc999999947d463,
 COEFFICIENTS = tuple(F.from_float(struct.unpack('>d',struct.pack('>Q',x))[0]) for x in BITS)
 SERIES_DEGREE = 20
 ARITHMETIC_HASHES = {
-    'atan_rel_squared': 'a85891e0b81cb70468e6190e9a4bb8d7a255dfba1e508ca8530a5128cd6a309f',
-    'slope': 'ebd3e15e7d9a967ebc10cf84599137f199e151303bb07b8d2c9a33d8a2dbab3c',
-    'balanced': 'f80ca28bc60d08471384b78ae8bf928b2c36d7747b1e02a4dba69deda93975d2',
+    'atan_tail': '4af73c415f6c27119142eed897e6effc97c13fec032e80786619ed5d26e0e07a',
+    'slope': '8086d6cc752e213acb7c7630f1c1724b838f6971b462e80148814af795a4654b',
+    'evaluate_rule': '7d38dcfe79474dbd4a2595a94131b270c6edad45e6cbe9cf40b19975708aa887',
+    'frexp_normal': 'e8e0d7bdd025c88330241717c69ff157f6eec850442833905a673b4f782788a0',
+    'split_price': 'da3b17ed7e0b3b2ca1ee3ef04e8d506df98bd4c086b538a0c26a10a54242a4a7',
+    'market_tail': '8a9f937a683d5e15e10a9e9bab96f6b55f9223054a7028d96ca328395eeca92d',
+    'balanced': 'dba54b8adecd12ce47fcfd51a34fca219d9a3817b97030fe34b4bbb57065d43f',
+    'solve_parts': 'cf18fa11644645b6e6da4ef311527e2caf0a75b5de1543fc6663ccc44b620bfe',
+    'balanced_parts': '0661895262781efb8f308524a836eb0226ea329114e90ff45d271de26d99ddb9',
 }
 FMA_BODY_HASH = '0594d16475d930580c8097c79c0cb1dc819b28dd3bdb21e325d2e212ef2cb1b6'
 CONSTANTS_HASH = '498b84a03308000fd71948ac554b4ae59cd914b9ff03e811aad735034c03e509'
@@ -32,7 +38,12 @@ CONSTANTS_HASH = '498b84a03308000fd71948ac554b4ae59cd914b9ff03e811aad735034c03e5
 # removed. Restoring the two degree types below proves all other bytes,
 # including all RULE1/2/3 quadrature atoms and weights, remain unchanged.
 PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH = '1e22d4bec88503d4cf604f5d7665e2b781d4cb4ac56a59cf8cea5c52c4010ad4'
-CENTRAL_FILE_HASH = '61e04489aa1849afdbabe74273685f0b2062c436035c77c0d4bcae648f5a642f'
+CENTRAL_FILE_HASH = 'a3a8bb20833fe25c4731c488e38503123b15747b9a3e1f61a655d535027e770b'
+# The self-contained AS1 proof binds the current dispatcher and constants
+# directly. With --reference-root also replay the historical seed bridge.
+LIVE_SMALL = 'e9c04b87184569965dd8d4aa2fac380ebaab02de95b8b0b62891b842c00bf288'
+LIVE_MARKET = '8150fd301dad9676566a4d53745829418435dc77e2ad80211a91d6c9bcf03aa9'
+LIVE_CONSTANTS = 'efa842dc1a7b8e132cbca3b2169d4648ca0259992f781133fd335ab6cfdb52da'
 SMALL_FILE_HASHES = {
     'd0_cubic_inverse_compact_mills': '711bde18c91e67c18645581e61ce2b3a3fce95b79794281b783537a4aa19b7af',
 }
@@ -55,22 +66,21 @@ def bernstein_bounds(p, lo, hi):
 def source_q_bound():
     """Bound reached source q, including every slope rounding before Horner.
 
-    For x=h-t and k=h²-t², max_z 4t²z/(k+z)²=t²/k.
-    The rounded h-t>=7 guard implies x>=7/(1+u), while t<=RN(.7).
-    kk=fma(h,h,-RN(t*t)); A=RN(kk+z); inv=RN(1/A);
-    q=RN(RN(4*RN(t*t)*z)*RN(inv*inv)). All these values are normal in
-    the reached AS1 domain (a>=RN(1e-100), h<=40, positive stored atoms).
+    Let T=a²/(4*y), B=y-T+z. Then max_z 4*T*z/B² = T/(y-T).
+    The seed ledger in verify_as1_tail.py checks y>56, a<=10 is the
+    dispatcher limit. Rounding A, 1/y and their product costs <4u;
+    B is within 3u (T/(y-T) < 1/120), inv within 5u. All products
+    are normal even for the smallest allowed a. Include three further
+    product roundings. The extra margin ensures the fit domain.
     """
-    tmax=F.from_float(.7); xmin=F(7)/(1+U)
-    ratio=tmax*tmax/(xmin*xmin+2*xmin*tmax)
-    computed=ratio*(1+U)**6/((1-U)**4*(1-U*ratio)**2)
+    ratio=F(25,56**2-25)
+    computed=ratio*(1+4*U)*(1+5*U)**2*(1+U)**3
     assert computed<FIT_MAX
-    return {'status':'exact_rational_guard_and_operation_bound',
+    return {'status':'exact_rational_seed_and_operation_bound',
         'real_maximum_t_squared_over_k':str(ratio),
         'rounded_source_q_upper':str(computed),
         'certified_fit_domain_upper':str(FIT_MAX),
-        'normality_assumption':'Actual AS1 inputs a>=RN(1e-100), h<=40 and unchanged positive normal quadrature atoms; RN-even normal-operation bounds.',
-        'inequality':'q_source <= [tmax²/(xmin²+2*xmin*tmax)]*(1+u)^6/((1-u)^4*(1-u*ratio)^2) < (1/120)*(1+16u)'}
+        'normality_assumption':'AS1 seed y>56, RN(1e-100)<=a<=10, h<=55 and positive normal atoms.'}
 
 
 def approximation_table(cells=256):
@@ -105,9 +115,9 @@ def polynomial_error_bound(qmax, table):
 
 
 def horner_rounding_bound(qmax=FIT_MAX):
-    """Five-FMA absolute error for exact binary64 argument q in [0,qmax]."""
+    """Four-FMA tail error, multiplied by q (before the shifted numerator)."""
     qmax=F(qmax);lo=hi=COEFFICIENTS[-1];error=F(0);stages=[]
-    for c in COEFFICIENTS[-2::-1]:
+    for c in COEFFICIENTS[-2:0:-1]:
         products=[lo*0,lo*qmax,hi*0,hi*qmax]
         lo,hi=min(products)+c,max(products)+c
         propagated=error*qmax
@@ -116,7 +126,7 @@ def horner_rounding_bound(qmax=FIT_MAX):
                        'absolute_rounding_error_upper':str(error)})
         # Every stage stays safely normal; underflow/overflow are unreachable.
         assert min(abs(lo),abs(hi))>F(1,100) and lo*hi>0
-    return error,stages
+    return qmax*error,stages
 
 
 def verify_source(path, reference_root=None):
@@ -131,7 +141,7 @@ def verify_source(path, reference_root=None):
         central_bytes=central_expansion.restore_central_source(central_bytes.decode()).encode()
         central_bridge={
             'status':'exact_reviewed_central_source_bridge',
-            'scope':'AS1 arithmetic is unchanged; deferred central normal/conversion degree reductions and the expanded domain are verified separately by verify_central_expansion.py.',
+            'scope':'Only non-AS1 edits were restored; deferred central normal/conversion degree reductions and the expanded domain are verified separately by verify_central_expansion.py.',
             'bridge_module_sha256':hashlib.sha256(Path(central_expansion.__file__).read_bytes()).hexdigest(),
         }
     got=hashlib.sha256(central_bytes).hexdigest()
@@ -144,7 +154,15 @@ def verify_source(path, reference_root=None):
         'src/experimental/small/constants.rs':hashlib.sha256(constants_bytes).hexdigest(),
     }
     seed_bridge=None
-    if hashlib.sha256(small_bytes).hexdigest() not in SMALL_FILE_HASHES.values():
+    market_hash = hashlib.sha256((path.parent.parent/'market.rs').read_bytes()).hexdigest()
+    assert market_hash == LIVE_MARKET, 'review the scaled market entry point'
+    actual_source_hashes['src/experimental/market.rs'] = market_hash
+    live = (hashlib.sha256(small_bytes).hexdigest() == LIVE_SMALL and
+            hashlib.sha256(constants_bytes).hexdigest() == LIVE_CONSTANTS)
+    if live and reference_root is None:
+        seed_bridge = {'status':'exact_live_dispatch_and_constants_binding',
+                       'scope':'AS1 only, not the unrelated rank seeds.'}
+    elif hashlib.sha256(small_bytes).hexdigest() not in SMALL_FILE_HASHES.values():
         # This bridge establishes unchanged AS1 arithmetic, quadrature atoms,
         # FMA provider and dispatch assumptions. It makes no accuracy claim
         # for the changed rank approximation; verify_direct_d.py proves that.
@@ -161,10 +179,11 @@ def verify_source(path, reference_root=None):
             'bridge_module_sha256':hashlib.sha256(Path(seed_reduction.__file__).read_bytes()).hexdigest(),
         }
     got=hashlib.sha256(small_bytes).hexdigest()
-    assert got in SMALL_FILE_HASHES.values(),('whole FMA-provider source binding',got)
+    assert got in SMALL_FILE_HASHES.values() or (live and got == LIVE_SMALL), (
+        'whole FMA-provider source binding',got)
     text=re.sub(r'/\*.*?\*/|//[^\n]*','',central_bytes.decode(),flags=re.S)
     for name,want in ARITHMETIC_HASHES.items():
-        start=text.index('fn '+name+'(');at=text.index('{',start);depth=1;end=at+1
+        start=text.index('fn '+name+('<' if name=='evaluate_rule' else '('));at=text.index('{',start);depth=1;end=at+1
         while depth:
             depth+=(text[end]=='{')-(text[end]=='}');end+=1
         body=re.sub(r'\s+','',text[start:end])
@@ -180,9 +199,9 @@ def verify_source(path, reference_root=None):
     assert got==FMA_BODY_HASH,('fma helper',got,FMA_BODY_HASH)
     constants=constants_bytes
     got=hashlib.sha256(constants).hexdigest()
-    assert got==CONSTANTS_HASH,('quadrature constants',got,CONSTANTS_HASH)
+    assert got==CONSTANTS_HASH or (live and got==LIVE_CONSTANTS), ('quadrature constants',got)
     # Close the declared atom-normality premise as well as binding its bits.
-    # With source a>=RN1e-100 and h<=40, t>2^-341. These positive atoms,
+    # With source a>=RN1e-100 and h<=55, t>2^-341. These positive atoms,
     # below2^30, keep every intermediate in the q formula finite and normal;
     # the smallest q exceeds2^-800, including the elementary roundings.
     constants=constants.decode()
@@ -193,7 +212,8 @@ def verify_source(path, reference_root=None):
     restored=constants.replace('mills_degree: [u8; 44]','mills_degree: [usize; 44]')
     restored=restored.replace('upper_degrees: [[u8; 32]; 6]','upper_degrees: [[usize; 32]; 6]')
     got=hashlib.sha256(restored.encode()).hexdigest()
-    assert got==PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH,('unchanged non-Mills constants',got)
+    if not (live and reference_root is None):
+        assert got==PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH,('unchanged non-Mills constants',got)
     for name in ['RULE1','RULE2','RULE3']:
         section=constants.split('static '+name+':',1)[1].split('=',1)[1].split('];',1)[0]
         bits=re.findall(r'f64::from_bits\((0x[0-9a-f]+)\)',section)
@@ -207,13 +227,13 @@ def verify_source(path, reference_root=None):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--output',type=Path);ap.add_argument('--central',type=Path,default=Path(__file__).resolve().parents[1]/'src/experimental/small/central.rs');ap.add_argument('--cells',type=int,default=256)
-    ap.add_argument('--reference-root',type=Path,help='Archived implied-black-volatility repository; required for reduced seed source bridging')
+    ap.add_argument('--reference-root',type=Path,help='Archived implied-black-volatility repository; optional replay of the reduced seed source bridge')
     args=ap.parse_args()
     if not args.central.is_file():ap.error('central source not found; pass --central PATH')
     source_binding=verify_source(args.central,args.reference_root)
     table=approximation_table(args.cells);fit_error=polynomial_error_bound(FIT_MAX,table)
     rounding,stages=horner_rounding_bound();result={
-        'status':'exact_rational_uniform_polynomial_and_five_FMA_certificate',
+        'status':'exact_rational_uniform_polynomial_and_four_FMA_tail_certificate',
         'scope':'atan helper only; full source AS1 rho composition is separate; no exact-minimax assertion.',
         'coefficient_bits_ascending':[f'0x{x:016x}' for x in BITS],
         'rounded_coefficients_exact':[str(c) for c in COEFFICIENTS],
@@ -221,15 +241,15 @@ def main():
         'series_degree':SERIES_DEGREE,'Bernstein_cells':len(table),
         'fit_domain_rounded_coefficient_approximation_error_upper':str(fit_error),
         'fit_domain_rounded_coefficient_approximation_error_upper_float':float(fit_error),
-        'fit_domain_five_FMA_rounding_error_upper':str(rounding),
-        'fit_domain_five_FMA_rounding_error_upper_float':float(rounding),
+        'fit_domain_four_FMA_tail_rounding_error_upper':str(rounding),
+        'fit_domain_four_FMA_tail_rounding_error_upper_float':float(rounding),
         'fit_domain_total_atan_error_upper':str(fit_error+rounding),
         'fit_domain_total_atan_error_upper_float':float(fit_error+rounding),
         'rounded_Horner_stages':stages,'approximation_prefix_table':table,
         'checker_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         'arithmetic_body_sha256':ARITHMETIC_HASHES,
         'source_fma_body_sha256':FMA_BODY_HASH,
-        'source_constants_sha256':CONSTANTS_HASH,
+        'source_constants_sha256':source_binding['actual_source_sha256']['src/experimental/small/constants.rs'],
         'pre_compaction_non_mills_constants_sha256':PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH,
         'required_central_file_sha256':CENTRAL_FILE_HASH,
         'supported_small_file_sha256':SMALL_FILE_HASHES,

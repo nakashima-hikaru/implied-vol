@@ -6,8 +6,8 @@
 //! These finite checks enforce the existing `rho_J < 1` core contract.
 #![cfg(feature = "experimental")]
 
-use implied_vol::ImpliedBlackVolatilityNormalised;
 use implied_vol::solver::{BlackSolver, Experimental};
+use implied_vol::{ImpliedBlackVolatility, ImpliedBlackVolatilityNormalised};
 
 struct Reference {
     name: &'static str,
@@ -167,6 +167,109 @@ fn independent_roots_cover_as1_seed_and_routing_changes() {
                 .calculate_with::<Experimental>()
                 .unwrap();
             assert_eq!(public.to_bits(), direct.to_bits(), "{}: x={x}", r.name);
+        }
+    }
+}
+
+// Each upper price used to return one ULP less than its predecessor.
+// Include the AS1 guard, rule transitions, powers of two and a subnormal quote.
+#[test]
+fn adjacent_prices_do_not_reverse_in_the_tail() {
+    let check = |price: f64, solve: &dyn Fn(f64) -> f64| {
+        let mut last = 0.0;
+        for bits in price.to_bits() - 32..=price.to_bits() + 32 {
+            let b = f64::from_bits(bits);
+            let current = solve(b);
+            assert!(current > 0.0 && current.is_finite());
+            assert!(current >= last, "{b:e}: {last:e} -> {current:e}");
+            last = current;
+        }
+    };
+
+    for (a, price) in [
+        (9.891304723403112, 2.0140255495267617e-16),
+        (4.3343396467100685, 3.4748989695305206e-17),
+        (7.378676754722014, 7.494709143137831e-50),
+        (3.7071683120835255, 3.1897630626209755e-110),
+        (4.1543174579363376, 9.495567745759799e-66),
+        (9.426905132949294, 3.952627004824237e-35),
+        (7.944651377568773, 1.39749211535161e-308),
+        (2.3982748785267903e-47, 1.2519487042208589e-89),
+        (0.46302874248780546, 7.269728689983095e-17),
+        (9.588825147463877, 1.5681036276342745e-15),
+        (7.150405855006512, 2.272092461416024e-36),
+        (1.2933698069332022, 4.618185854088732e-92),
+    ] {
+        check(price, &|b| {
+            ImpliedBlackVolatilityNormalised::builder()
+                .log_moneyness(a)
+                .normalised_price(b)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap()
+        });
+    }
+
+    for (forward, strike, price) in [
+        (
+            1.6832469065041814e189,
+            1.6605119675137116e193,
+            2.2367899650368196e170,
+        ),
+        // Adjacent quotes straddle the smallest normal normalized price.
+        (
+            1.1548198907749551e282,
+            1.1668348472570062e284,
+            2.582892044346865e-25,
+        ),
+        (
+            3.4255028561654665e101,
+            3.4258454235791687e101,
+            7.622377966866064e-207,
+        ),
+    ] {
+        check(price, &|b| {
+            ImpliedBlackVolatility::builder()
+                .forward(forward)
+                .strike(strike)
+                .option_price(b)
+                .expiry(1.0)
+                .is_call(true)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap()
+        });
+    }
+}
+
+// Rounded high-precision erfc roots for the exact input floats, not
+// for the (zero!) result of normalizing in binary64. Allow the input
+// log and annualization error in addition to the AS1 rounding.
+#[test]
+fn scaled_market_price_survives_zero_normalized_quotient() {
+    let unit = f64::from_bits(1);
+    for (f, k, t, root) in [
+        (f64::MAX / 2.0, f64::MAX, 1.0, 0.012913162647050565_f64),
+        (1e299, 1e303, 1.0, 0.17241177510571545),
+        (1e290, 1.0000000000000002e290, 1.0, 3.3154724514076906e-18),
+        (1e299, 1e303, unit, 7.756657133647825e160),
+        (1e299, 1e303, f64::MAX, 1.2859057648094874e-155),
+    ] {
+        assert_eq!((unit / (f.sqrt() * k.sqrt())).to_bits(), 0);
+        for (forward, strike, is_call) in [(f, k, true), (k, f, false)] {
+            let vol = ImpliedBlackVolatility::builder()
+                .forward(forward)
+                .strike(strike)
+                .option_price(unit)
+                .expiry(t)
+                .is_call(is_call)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap();
+            assert!(vol.to_bits().abs_diff(root.to_bits()) <= 3, "{vol:e}");
         }
     }
 }
