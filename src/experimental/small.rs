@@ -12,6 +12,7 @@ mod upper;
 use crate::experimental::lanes::F64x2;
 use crate::experimental::math::inverse_norm_cdf;
 use crate::experimental::mills_constants::{M_COEFF_HI, M_COEFF_LO};
+pub(super) use central::market_tail;
 use constants::*;
 pub(super) use upper::market_upper;
 
@@ -565,7 +566,7 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
         return if s > 0.0 && s < 1e300 { s } else { f64::NAN };
     }
     if a >= 1e-100 && b < a * f64::from_bits(0x3cb2200d83be3a2f) {
-        let s = fma_kernel!(central::balanced(a, b));
+        let s = central::balanced(a, b);
         if positive(s) {
             return s;
         }

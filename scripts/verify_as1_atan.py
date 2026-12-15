@@ -26,7 +26,11 @@ ARITHMETIC_HASHES = {
     'slope': '8086d6cc752e213acb7c7630f1c1724b838f6971b462e80148814af795a4654b',
     'evaluate_rule': '7d38dcfe79474dbd4a2595a94131b270c6edad45e6cbe9cf40b19975708aa887',
     'frexp_normal': 'e8e0d7bdd025c88330241717c69ff157f6eec850442833905a673b4f782788a0',
-    'balanced': '6baefd789e2ef5820f041444d58e47b23841d1c47754ef62eba604044f54aac8',
+    'split_price': 'da3b17ed7e0b3b2ca1ee3ef04e8d506df98bd4c086b538a0c26a10a54242a4a7',
+    'market_tail': '8a9f937a683d5e15e10a9e9bab96f6b55f9223054a7028d96ca328395eeca92d',
+    'balanced': 'dba54b8adecd12ce47fcfd51a34fca219d9a3817b97030fe34b4bbb57065d43f',
+    'solve_parts': 'cf18fa11644645b6e6da4ef311527e2caf0a75b5de1543fc6663ccc44b620bfe',
+    'balanced_parts': '0661895262781efb8f308524a836eb0226ea329114e90ff45d271de26d99ddb9',
 }
 FMA_BODY_HASH = '0594d16475d930580c8097c79c0cb1dc819b28dd3bdb21e325d2e212ef2cb1b6'
 CONSTANTS_HASH = '498b84a03308000fd71948ac554b4ae59cd914b9ff03e811aad735034c03e509'
@@ -34,10 +38,11 @@ CONSTANTS_HASH = '498b84a03308000fd71948ac554b4ae59cd914b9ff03e811aad735034c03e5
 # removed. Restoring the two degree types below proves all other bytes,
 # including all RULE1/2/3 quadrature atoms and weights, remain unchanged.
 PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH = '1e22d4bec88503d4cf604f5d7665e2b781d4cb4ac56a59cf8cea5c52c4010ad4'
-CENTRAL_FILE_HASH = '70bb872b9f53a7358caf7625e57e4724797012d2d30d9d5fa4fc82b606cc1b2a'
+CENTRAL_FILE_HASH = 'a3a8bb20833fe25c4731c488e38503123b15747b9a3e1f61a655d535027e770b'
 # The self-contained AS1 proof binds the current dispatcher and constants
 # directly. With --reference-root also replay the historical seed bridge.
-LIVE_SMALL = 'f0f2139cbe9bb87604c7ea4a9c6743e79db06c9054d92ec25c2f068e5bf0fbbc'
+LIVE_SMALL = 'e9c04b87184569965dd8d4aa2fac380ebaab02de95b8b0b62891b842c00bf288'
+LIVE_MARKET = '8150fd301dad9676566a4d53745829418435dc77e2ad80211a91d6c9bcf03aa9'
 LIVE_CONSTANTS = 'efa842dc1a7b8e132cbca3b2169d4648ca0259992f781133fd335ab6cfdb52da'
 SMALL_FILE_HASHES = {
     'd0_cubic_inverse_compact_mills': '711bde18c91e67c18645581e61ce2b3a3fce95b79794281b783537a4aa19b7af',
@@ -75,7 +80,7 @@ def source_q_bound():
         'real_maximum_t_squared_over_k':str(ratio),
         'rounded_source_q_upper':str(computed),
         'certified_fit_domain_upper':str(FIT_MAX),
-        'normality_assumption':'AS1 seed y>56, RN(1e-100)<=a<=10, h<=40 and positive normal atoms.'}
+        'normality_assumption':'AS1 seed y>56, RN(1e-100)<=a<=10, h<=55 and positive normal atoms.'}
 
 
 def approximation_table(cells=256):
@@ -149,6 +154,9 @@ def verify_source(path, reference_root=None):
         'src/experimental/small/constants.rs':hashlib.sha256(constants_bytes).hexdigest(),
     }
     seed_bridge=None
+    market_hash = hashlib.sha256((path.parent.parent/'market.rs').read_bytes()).hexdigest()
+    assert market_hash == LIVE_MARKET, 'review the scaled market entry point'
+    actual_source_hashes['src/experimental/market.rs'] = market_hash
     live = (hashlib.sha256(small_bytes).hexdigest() == LIVE_SMALL and
             hashlib.sha256(constants_bytes).hexdigest() == LIVE_CONSTANTS)
     if live and reference_root is None:
@@ -175,7 +183,7 @@ def verify_source(path, reference_root=None):
         'whole FMA-provider source binding',got)
     text=re.sub(r'/\*.*?\*/|//[^\n]*','',central_bytes.decode(),flags=re.S)
     for name,want in ARITHMETIC_HASHES.items():
-        start=text.index('fn '+name);at=text.index('{',start);depth=1;end=at+1
+        start=text.index('fn '+name+('<' if name=='evaluate_rule' else '('));at=text.index('{',start);depth=1;end=at+1
         while depth:
             depth+=(text[end]=='{')-(text[end]=='}');end+=1
         body=re.sub(r'\s+','',text[start:end])
@@ -193,7 +201,7 @@ def verify_source(path, reference_root=None):
     got=hashlib.sha256(constants).hexdigest()
     assert got==CONSTANTS_HASH or (live and got==LIVE_CONSTANTS), ('quadrature constants',got)
     # Close the declared atom-normality premise as well as binding its bits.
-    # With source a>=RN1e-100 and h<=40, t>2^-341. These positive atoms,
+    # With source a>=RN1e-100 and h<=55, t>2^-341. These positive atoms,
     # below2^30, keep every intermediate in the q formula finite and normal;
     # the smallest q exceeds2^-800, including the elementary roundings.
     constants=constants.decode()

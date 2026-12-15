@@ -53,6 +53,27 @@ cancel exactly. The resulting small argument needs terms only through
 reuses the existing `h`, its square residual, and the division residual
 of `a/h`, instead of taking a second square root.
 
+### The separate market seam
+
+For a non-ATM quote with `a≤10`, let `v` be positive time value and
+`G=RN(RN(sqrt(F))·RN(sqrt(K)))` the existing rounded scale. Previously,
+`RN(v/G)<2^-1022` switched to the large-moneyness log solver, even if
+the next quote went through AS1. Subnormal division may also lose most
+or all of the price bits. Instead, for `v=mt·2^et`, `G=md·2^ed`, solve
+with `b*=RN(mt/md)·2^(et−ed)`, **never forming that product**. Here
+`mt/md∈[1/2,2)`. The quotient has ordinary significand precision and
+can be represented even when a binary64 quotient is zero. For normal
+exact quotients this construction gives the same bits as ordinary
+division. Above the seam the original normalization stays in place.
+
+The scale here is normal: for subnormal `min(F,K)` even one price unit
+normalizes above `2^-61`, since the asset ratio is at most about `exp(10)`.
+For distinct positive binary64 assets, the near-ATM log-reduction argument
+is at least `2^-53`; its log-moneyness magnitude exceeds `2^-55` for
+a faithful library log. Thus these tiny quotes enter well inside AS1
+(`L>1300`), not near its lower guard. The exact ATM limit and the
+`a>10` route are unchanged.
+
 ## Conditional error ledger
 
 Run `python3 scripts/verify_as1_tail.py` from a clean checkout. It binds
@@ -68,9 +89,14 @@ derivation from Rust semantics.
 
 ### Seed
 
-On the accepted branch, `1e-100≤a≤10` (binary64 endpoints), `k≤1077`,
-and the computed `L` approximates `2 log(a/(b sqrt(2π)))` to within
-`E=2^-36` absolute. For the computed `L∈(70,1500)` let `l=log L` and
+On the accepted branch, `1e-100≤a≤10` (binary64 endpoints) and
+`k≤1077` for binary64 normalized prices. For the scaled market quotient,
+`et≥−1073`, `ed≤1024` and normalizing `RN(mt/md)` only adds zero or one
+to the exponent. Thus `k≤2102` suffices in both cases. Below, `b` denotes
+the supplied binary64 price or the extended-exponent `b*`, not the
+mathematically exact market ratio. The computed `L` approximates
+`2 log(a/(b sqrt(2π)))` to within `E=2^-36` absolute.
+For `L∈(70,3000)` let `l=log L` and
 
 ```text
 p = 9l - 6 - A
@@ -100,7 +126,7 @@ upper bounds. After integrating each term, its unsigned magnitude is
 
 For positive arguments of `f` the series through degree five plus the
 geometric tail bounds both occurrences. Adaptive interval subdivision
-on `[70,1500]×[0,25]` gives `56<y<1500` and `|g|≤0.0033` in 1,843
+on `[70,3000]×[0,25]` gives `56<y<3000` and `|g|≤0.0033` in 1,844
 boxes. This covers the rounded seed, not merely its algebraic ideal.
 
 ### Quadrature and residual
@@ -120,7 +146,7 @@ the order. Depths 24 and 25 bracket the true function. Subtract
 `(1−xM)/r` from `Σw/(1+rz)` by cross-multiplication, bounding the
 numerator by Bernstein coefficients and the positive denominator by its
 constant-at-the-left-end value in each of 16 intervals. The rule
-intervals cover `[7,14]`, `[12,22]`, `[20,41]` with lower endpoints
+intervals for `y<1500` cover `[7,14]`, `[12,22]`, `[20,41]` with lower endpoints
 padded by `1e−11` for the rounded guards. Multiply by `y/x²` and charge
 `|1+correction−Σw|` explicitly: the combined absolute error is below `2u`.
 
@@ -134,9 +160,11 @@ padded by `1e−11` for the rounded guards. Multiply by `y/x²` and charge
 * For `y≥55`, the integral gives `1−3/y≤C≤1/(1−A/y²)` by dropping the
   positive cosh correction for the lower bound and the Gaussian damping
   for the upper. Eliminating `k` with the expression for `g` yields
-  `−9<X<−1`; the subtraction `sh−y/2` is exact by Sterbenz.
-  The split log-two product has error below `10,000u²` absolute
-  (`|k−20|≤1077`); the corrected `T` error is below `32u²`.
+  `−9<X<−1` for `y<1500`. For `1500≤y<3000`, `−9<X<−0.08` and
+  `T≤25/1500`. In both cases `sh−y/2` is exact by Sterbenz, and
+  `|sh−y/2|>T/2` with room for `6000u` absolute error in `sh`.
+  The split log-two product has error below `20,000u²` absolute
+  (`|k−20|≤2102`); the corrected `T` error is below `32u²`.
   FastTwoSum supplies the residual of subtracting `T.hi/2`. Combining
   low words costs less than `10^5 u²` in total. For the rounded root
   `h=sqrt(y)(1+ε)`, `y h−h(h²−y)/2=y sqrt(y)(1−1.5ε²−0.5ε³)`.
@@ -169,7 +197,7 @@ update `s₁=n(1+cn)/(1+2cn+dn²)` satisfies the exact identity
 s₁+c s₁²+d s₁³−n = c(s₁−n)² + d s₁(s₁²−n²).
 ```
 
-The slope and log errors give `|Δn|<15u`. In these bounded formulas
+For `y<1500` the slope and log errors give `|Δn|<15u`. In these bounded formulas
 `|Δp|<4u`, `|Δl|<2u`, `|Δl'|<u`; allowing `20u` absolute in
 each of `c,d` and `10u` relative in the rational update covers the
 rounding, including the two near-one denominators. The step is below
@@ -187,7 +215,22 @@ rounding, since all polynomial coefficients have magnitude ≤1 and
 the compensated quotient low word is at most `2u` relative. Together
 this yields conditional relative error below `(2/3)·2u`, hence
 `rho_J<2/3` on accepted normalized AS1 inputs. This bound does not
-transfer to a rounded market coordinate or to another route.
+cover rounding of market coordinates or annualization.
+
+### Extended exponent band
+
+Only a scaled market price can reach `1500≤y<3000`. Use the same
+argument with the last quadrature interval extended to `[20,56]`;
+`h−t>38` selects that rule. Its error including centering is now below
+`52u`, so use `55u` for the slope, `60u R` for the price difference,
+`64u` for the log residual and `132u` for the Newton numerator `n`.
+Since `C>0.94`, the induced error in `p` is below `34u`; `100u` covers
+each of `c,d`. The corrected squared argument now has error below
+`180u`, but converting to relative volatility divides this error by
+at least `2·1499`. The final relative error divided by `2u` is below
+0.525 in this band (below 0.581 in the first band). This is a bound
+relative to the equation with the supplied `a,b*`, not to the exact
+market quote.
 
 ## Reproduction and measurements
 
@@ -198,10 +241,11 @@ git worktree add --detach ../iv-before-as1 3ea3789
 cargo test --locked --release --features experimental --test experimental_as1
 python3 scripts/verify_as1_tail.py
 python3 scripts/stress_experimental_as1.py --base ../iv-before-as1 --roots
+python3 scripts/stress_experimental_as1.py --base ../iv-before-as1 --time-market
 ```
 
 Each comparison is between two positive adjacent binary64 **prices** using
-the public builders. The first two groups use nine-quote windows; the last
+the public builders. The first two groups use nine-quote windows; the next
 three bisect the rounded gates and test 67 quotes around each crossing.
 Counts include repeats, and do not estimate incidence in real trades.
 
@@ -222,6 +266,28 @@ to 0.519768 ULP. Eliminating the price reversal need not improve the
 nearest rounding of both endpoints. The ordinary mixed market control
 (512 quotes) was bit-identical, with mean/p99/max 0.283219/0.912270/1.278535 ULP.
 
+The following **additional** groups probe representability, separately
+from the 106,189,416 pairs above. The AS1-only column uses the first
+revision before removing the market solver switch. The first three sweeps
+use 33-quote windows; the last two start at the minimum positive binary64.
+
+| Population | Pairs | Previous | AS1 alone | With market fix |
+|---|---:|---:|---:|---:|
+| Normalized quote at minimum normal | 4,800,000 | 34 | 0 | 0 |
+| Market quotient at minimum normal | 4,800,000 | 256 | 68 | 0 |
+| Market quotient rounding to zero | 4,800,000 | 0 | 0 | 0 |
+| First 4,097 normalized quotes | 8,388,608 | 0 | 0 | 0 |
+| First 4,097 market quotes | 8,388,608 | 0 | 0 | 0 |
+
+Of the 68 intermediate declines, 22 were new. On both sides of the
+256 original market-seam declines, worst absolute error fell from
+1.512577 to 1.406726 ULP, but mean error rose from 0.515388 to
+0.529866 ULP. On the 136 intermediate endpoints, the mean rose from
+0.515213 to 0.602493 ULP (maximum 1.333258 ULP both times). On six
+additional 2,048-quote extreme market controls the maximum remained
+2.996132 ULP, including extreme expiries. These are errors against
+the exact market equation; the normalized bound is not applicable.
+
 Same-host Linux x86-64 EPYC 9V74, rustc 1.100.1, identical locked bench
 profile on both checkouts. Generic used no target flags; native used
 `-C target-cpu=native -C target-feature=+fma`. Build with
@@ -234,14 +300,21 @@ the median of within-block ratios, not the ratio of the displayed medians.
 
 | Case | Generic: before → after | Paired change | Native: before → after | Paired change |
 |---|---:|---:|---:|---:|
-| AS1 mixed | 126.77 → 86.19 | −31.0% | 123.30 → 80.74 | −35.4% |
-| AS1 central | 125.19 → 80.92 | −35.6% | 125.18 → 82.10 | −35.1% |
-| AS1 high-a guard | 132.24 → 87.11 | −33.3% | 127.49 → 86.67 | −32.4% |
-| AS1 deep tail | 121.80 → 82.31 | −32.7% | 131.35 → 86.03 | −32.7% |
-| Mixed full | 166.68 → 157.81 | −3.3% | 143.63 → 142.00 | −0.7% |
-| Mixed normalized | 162.21 → 156.24 | −2.1% | 149.12 → 147.88 | −1.0% |
+| AS1 mixed | 142.10 → 113.98 | −21.2% | 155.22 → 110.31 | −32.5% |
+| AS1 central | 157.19 → 105.94 | −31.9% | 154.18 → 101.99 | −34.7% |
+| AS1 high-a guard | 157.06 → 114.94 | −30.4% | 156.51 → 108.06 | −29.9% |
+| AS1 deep tail | 148.75 → 111.54 | −25.5% | 149.53 → 105.82 | −28.8% |
+| Mixed full | 188.30 → 184.18 | −1.4% | 169.94 → 164.67 | −3.1% |
+| Mixed normalized | 177.86 → 176.89 | −0.6% | 171.66 → 168.02 | −2.5% |
 
 Every AS1 mixed block improved for both builds. Ordinary mixed workloads
 were much noisier and include largely unaffected paths. Treat those rows
 as regression checks, **not** a claim of a general speedup. The generic
-bench text grew by 3,384 bytes (0.43%), native by 80 bytes.
+bench text grew by 3,608 bytes (0.46%), native by 304 bytes.
+
+The separate `--time-market` probe links the locked release library
+with an optimized public-API driver. It uses 4,096 prebuilt quotes,
+one warm-up pass, then three rounds of 24 passes and the same paired
+order. For market quotients below the normal range this measured
+476.89 → 147.33 ns/call (paired −69.1%) generic and 299.30 → 138.05
+ns/call (−54.0%) native. This only measures the extreme population.

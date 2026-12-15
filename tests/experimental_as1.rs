@@ -211,16 +211,65 @@ fn adjacent_prices_do_not_reverse_in_the_tail() {
         });
     }
 
-    check(2.2367899650368196e+170, &|b| {
-        ImpliedBlackVolatility::builder()
-            .forward(1.6832469065041814e+189)
-            .strike(1.6605119675137116e+193)
-            .option_price(b)
-            .expiry(1.0)
-            .is_call(true)
-            .build()
-            .unwrap()
-            .calculate_with::<Experimental>()
-            .unwrap()
-    });
+    for (forward, strike, price) in [
+        (
+            1.6832469065041814e189,
+            1.6605119675137116e193,
+            2.2367899650368196e170,
+        ),
+        // Adjacent quotes straddle the smallest normal normalized price.
+        (
+            1.1548198907749551e282,
+            1.1668348472570062e284,
+            2.582892044346865e-25,
+        ),
+        (
+            3.4255028561654665e101,
+            3.4258454235791687e101,
+            7.622377966866064e-207,
+        ),
+    ] {
+        check(price, &|b| {
+            ImpliedBlackVolatility::builder()
+                .forward(forward)
+                .strike(strike)
+                .option_price(b)
+                .expiry(1.0)
+                .is_call(true)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap()
+        });
+    }
+}
+
+// Rounded high-precision erfc roots for the exact input floats, not
+// for the (zero!) result of normalizing in binary64. Allow the input
+// log and annualization error in addition to the AS1 rounding.
+#[test]
+fn scaled_market_price_survives_zero_normalized_quotient() {
+    let unit = f64::from_bits(1);
+    for (f, k, t, root) in [
+        (f64::MAX / 2.0, f64::MAX, 1.0, 0.012913162647050565_f64),
+        (1e299, 1e303, 1.0, 0.17241177510571545),
+        (1e290, 1.0000000000000002e290, 1.0, 3.3154724514076906e-18),
+        (1e299, 1e303, unit, 7.756657133647825e160),
+        (1e299, 1e303, f64::MAX, 1.2859057648094874e-155),
+    ] {
+        assert_eq!((unit / (f.sqrt() * k.sqrt())).to_bits(), 0);
+        for (forward, strike, is_call) in [(f, k, true), (k, f, false)] {
+            let vol = ImpliedBlackVolatility::builder()
+                .forward(forward)
+                .strike(strike)
+                .option_price(unit)
+                .expiry(t)
+                .is_call(is_call)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap();
+            assert!(vol.to_bits().abs_diff(root.to_bits()) <= 3, "{vol:e}");
+        }
+    }
 }

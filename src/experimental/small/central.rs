@@ -293,20 +293,46 @@ fn frexp_normal(x: f64) -> (f64, i32) {
 const LOG2_HI: f64 = f64::from_bits(0x3fe6_2e42_fefa_39ef);
 const LOG2_LO: f64 = f64::from_bits(0x3c7a_bc9e_3b39_803f);
 
+#[inline(always)]
+fn split_price(x: f64) -> (f64, i32) {
+    if x >= f64::MIN_POSITIVE {
+        frexp_normal(x)
+    } else {
+        let (m, e) = frexp_normal(x * 18_014_398_509_481_984.0);
+        (m, e - 54)
+    }
+}
+
+// Avoid a different solver (or rounding price to zero) just because the
+// normalized quotient is subnormal. Divide in [1/2,2) and add the removed
+// powers of two back to its exponent. This is the same significand rounding
+// as normal tv / denominator on the other side of the boundary.
+#[cold]
+pub(in crate::experimental) fn market_tail(a: f64, tv: f64, denominator: f64) -> f64 {
+    let (mt, et) = split_price(tv);
+    let (md, ed) = frexp_normal(denominator);
+    let (mb, adjust) = frexp_normal(mt / md);
+    solve_parts(a, mb, et - ed + adjust)
+}
+
+#[inline]
+pub(super) fn balanced(a: f64, b: f64) -> f64 {
+    let (mb, eb) = split_price(b);
+    solve_parts(a, mb, eb)
+}
+
+// Dispatch both entry points to the same arithmetic and instruction set.
+#[inline(never)]
+fn solve_parts(a: f64, mb: f64, eb: i32) -> f64 {
+    fma_kernel!(balanced_parts(a, mb, eb))
+}
+
 #[cfg_attr(
     all(target_arch = "x86_64", not(target_feature = "fma")),
     inline(always)
 )]
-pub(super) fn balanced(a: f64, b: f64) -> f64 {
-    // Keep price and log-moneyness as exact mantissa/exponent pairs.
-    // Even a subnormal quote must retain *every* bit through the finish.
+fn balanced_parts(a: f64, mb: f64, eb: i32) -> f64 {
     let (ma, ea) = frexp_normal(a);
-    let (mb, eb) = if b >= f64::MIN_POSITIVE {
-        frexp_normal(b)
-    } else {
-        let (b, e) = frexp_normal(b * 18_014_398_509_481_984.0);
-        (b, e - 54)
-    };
     let exponent = (ea - eb) as f64;
     let L = 2.0 * ((exponent * LOG2_HI + (ma / mb).ln()) - f64::from_bits(0x3fed67f1c864beb5));
     if !(L > 70.0) {
@@ -321,7 +347,7 @@ pub(super) fn balanced(a: f64, b: f64) -> f64 {
     let y = fma(c2, r * r, y0);
     let h = y.sqrt();
     let t = a / (2.0 * h);
-    if !(h - t >= 7.0 && a >= 1e-100 && h <= 40.0 && t <= 0.7) {
+    if !(h - t >= 7.0 && a >= 1e-100 && h <= 55.0 && t <= 0.7) {
         return f64::NAN;
     }
     // The seed only chooses the evaluation point. Work in y, not in

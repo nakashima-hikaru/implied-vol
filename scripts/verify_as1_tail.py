@@ -120,7 +120,7 @@ def eval_seed(L, U_, l, u, A, B):
 
 
 def seed():
-    coarse = [70, 72, 75, 80, 90, 100, 120, 160, 250, 400, 750, 1500]
+    coarse = [70, 72, 75, 80, 90, 100, 120, 160, 250, 400, 750, 1500, 3000]
     intervals = [(F(x), F(y), F(0), F(25)) for x, y in itertools.pairwise(coarse)]
     count = 0
     lnb = lru_cache(maxsize=None)(ln_bounds)
@@ -136,7 +136,14 @@ def seed():
             count += 1
             worst = max(worst, abs(lo), abs(hi))
             continue
-        assert y - x > F(1, 100000) or b - a > F(1, 100000), (x, y, a, b, float(lo), float(hi))
+        assert y - x > F(1, 100000) or b - a > F(1, 100000), (
+            x,
+            y,
+            a,
+            b,
+            float(lo),
+            float(hi),
+        )
         if (y - x) * 100 > x * (b - a):
             m = (x + y) / 2
             intervals.extend([(x, m, a, b), (m, y, a, b)])
@@ -168,12 +175,12 @@ def mills(j):
     return diff[1:], top
 
 
-def quadrature(source):
+def quadrature(source, deep):
     maximum = F(0)
     for name, lo, hi, cc in [
         ("RULE3", 7, 14, "bd483c68a1f8af19"),
         ("RULE1", 12, 22, "bd158dc1342c3beb"),
-        ("RULE2", 20, 41, "bd24411894c19c79"),
+        ("RULE2", 20, 56 if deep else 41, "bd24411894c19c79"),
     ]:
         literals = source.split("static " + name + ":", 1)[1].split("=", 1)[1].split("];", 1)[0]
         words = re.findall(r"f64::from_bits\(0x([0-9a-f]+)\)", literals)
@@ -188,7 +195,10 @@ def quadrature(source):
         num = [F(0)]
         den = [F(1)]
         for x, y in zip(z, w):
-            num, den = poly_add(poly_mul(num, [1, x]), [y * k for k in den]), poly_mul(den, [1, x])
+            num, den = (
+                poly_add(poly_mul(num, [1, x]), [y * k for k in den]),
+                poly_mul(den, [1, x]),
+            )
         for degree in (24, 25):
             p, q = mills(degree)
             diff = poly_add(poly_mul(num, q), [-x for x in poly_mul(den, p)])
@@ -205,7 +215,7 @@ def quadrature(source):
             # h <= x+t <= x+0.7; y>56 and a<=10 imply t<0.67.
             error = worst * U * (1 + F(7, 10) / (lo - F(1, 10**11))) ** 2 + correction
             maximum = max(maximum, error)
-    assert maximum < 2 * U
+    assert maximum < (52 if deep else 2) * U
     print(f"Quadrature incl. centering: {float(maximum / U):.5f} u")
     return maximum
 
@@ -225,34 +235,38 @@ def log_and_gaussian():
     for x in (tau - F(8, 49 * 239**49), tau + F(32, 49 * 5**49)):
         for v in ln_bounds(x):
             assert abs(v / 2 - number("3fed67f1c864beb5")) < 2 * U
-    # k<=4-(-1073)=1077. The quotient of mantissas lies in [1/2,2].
-    # |L - 2 log(a / (b sqrt(2 pi)))| < 2*(1077 + 3*750 + 8)*u.
-    # On 70..1500, |log L|<8; |p1|<=72, |c2|<2100 (termwise).
+    # Normalized input: k<=4-(-1073)=1077. Scaled market quotient:
+    # tv>=2^-1074, denominator<2^1024 and 1/2<=mt/md<2, so
+    # eb=et-ed+adjust>=-1073-1024 and k<=2101 (round up to 2102).
+    # The quotient of the resulting mantissas lies in [1/2,2].
+    # |L - 2 log(a / (b sqrt(2 pi)))| < 2*(2102 + 3*1500 + 8)*u.
+    # On 70..3000, |log L|<9; |p1|<=81, |c2|<2500 (termwise).
     # Absolute errors in l,r,A,p1,y0,c2,y, in u, rounded up.
-    assert 2 * (1077 + 3 * 750 + 8) * U < E
-    assert 2 * (1077 * hi + 1) < 1500
-    el, er, ea = 8, F(1, 70), 25
-    ep = 9 * el + ea + 32 + 73
-    ey0 = 3 * el + 1501 + ep / 70 + 73 * er + 1501
-    ec = (F(27, 2) * el + 3 * ea + 121 + 230) * 8 + 230 * el + 5 * ea + 165 + 2101
-    assert (ey0 + ec / 70**2 + 2101 * 4 * er**2 + 1501) * U < E
+    assert 2 * (2102 + 3 * 1500 + 8) * U < E
+    assert 2 * (2102 * hi + 1) < 3000 and ln_bounds(F(3000))[1] < 9
+    el, er, ea = 9, F(1, 70), 25
+    ep = 9 * el + ea + 32 + 82
+    ey0 = 3 * el + 3001 + ep / 70 + 82 * er + 3001
+    ec = (F(27, 2) * el + 3 * ea + 121 + 250) * 9 + 250 * el + 5 * ea + 165 + 2501
+    assert (ey0 + ec / 70**2 + 2501 * 4 * er**2 + 3001) * U < E
 
     # X = g + 1.5 log(y) - log C - log(ma/mb) + .5 log(2pi) - 20 log 2.
     # For y>=55, 1-3/y <= C <= 1/(1-25/y²), so |log C|<0.06.
-    assert (
-        -9 < -SEED + F(3, 2) * ln_bounds(F(56))[0] - F(6, 100) - hi + F(9, 10) - 20 * hi - 100 * U
-    )
+    assert -9 < -SEED + F(3, 2) * ln_bounds(F(56))[0] - F(6, 100) - hi + F(9, 10) - 20 * hi - 100 * U
     assert SEED + F(3, 2) * ln_bounds(F(1500))[1] + F(6, 100) + hi + 1 - 20 * hi + 100 * U < -1
-    # sh = y/2+X+T/2 plus < 3000u. sh - y/2 exact; the low
+    # The larger exponents occur only in the outer band with smaller T.
+    assert SEED + F(3, 2) * ln_bounds(F(3000))[1] + F(6, 100) + hi + 1 - 20 * hi + 100 * U < -F(2, 25)
+    # sh = y/2+X+T/2 plus < 6000u. sh - y/2 exact; the low
     # part of the following subtraction is an error-free FastTwoSum.
-    assert F(56, 4) > 9 + 3000 * U and F(25, 56) + 3000 * U < 1
-    assert 3000 * U < E
+    assert F(56, 4) > 9 + 6000 * U and F(25, 56) + 6000 * U < 1
+    assert F(25, 1500) + 6000 * U < F(2, 25)
+    assert 6000 * U < E
     # The remaining DD products, compensated division and low-word sums
     # contribute <10^5 u² to X (absolute) and to target (relative).
     assert 100000 * U**2 < U / 1000
 
 
-def residual(quad):
+def residual(quad, deep):
     source_q_bound()
     approx = polynomial_error_bound(FIT_MAX, approximation_table(8))
     horner, _ = horner_rounding_bound()
@@ -267,7 +281,7 @@ def residual(quad):
     # 4u in T, 1u in T-z, 1u shifted FMA, 7u in w/B and
     # at most five sums per term (two FMAs, two adds and correction).
     slope = quad + approx + horner + qerr + 4 * U * F(25, 56**2) + 15 * U * mag
-    assert slope < 4 * U
+    assert slope < (55 if deep else 4) * U
 
     # |N/M| <= exp(SEED)/C < 1.07; M = mb*y*sqrt(y).
     # Charge u/16 for density, 0.02u extra for rawmul and DD residuals.
@@ -275,16 +289,16 @@ def residual(quad):
     # N_hi - M_hi exact. Two low sums (<.008 M each), final FMA
     # (<.075 M), subtraction (<.004 M) jointly cost <.1u M.
     diff = F(107, 100) * slope + F(11, 10) * (U / 16 + U / 50) + U / 10
-    assert diff < 5 * U
+    assert diff < (60 if deep else 5) * U
     # z = (exp(g)-1)/(exp(g)+1) = tanh(g/2). Denominator >1.99;
     # M_hi/M differs by <4u. Allow 2u more for sum and division.
     z = F(17, 10000)
-    assert SEED / 2 + 3 * U < z
+    assert SEED / 2 + 32 * U < z
     dz = (diff + z * (diff + 8 * U + 3 * U)) / F(199, 100) + 2 * z * U
-    assert dz < 3 * U
+    assert dz < (31 if deep else 3) * U
     # 2*atanh(z) truncated after z^5; include the final rounded polynomial.
     gv = 2 * dz / (1 - z * z) + 2 * z**7 / (7 * (1 - z * z)) + 10 * z * U
-    assert gv < 7 * U
+    assert gv < (64 if deep else 7) * U
     print(f"Slope, log residual: {float(slope / U):.5f}, {float(gv / U):.5f} u")
     return gv
 
@@ -295,8 +309,7 @@ def derivatives():
     r = F(1, 55)
     assert 1 / (1 - 25 * r / 2) < F(13, 10)
     m = [
-        F(13, 10)
-        * sum(comb(i, k) * 5 ** (i - k) * F(factorial(i + k + 1), 2**k) for k in range(i + 1))
+        F(13, 10) * sum(comb(i, k) * 5 ** (i - k) * F(factorial(i + k + 1), 2**k) for k in range(i + 1))
         for i in range(5)
     ]
     den = 1 - 3 * r
@@ -314,12 +327,13 @@ def derivatives():
     return g4
 
 
-def finish(gv):
+def finish(gv, deep):
     g4 = derivatives()
     # p=-1/(2C), c=g''/(2p), d=g'''/(6p), n=2Cg.
     # Coefficients below include rounding, not just the analytic values.
-    en = 2 * F(101, 100) * gv + 2 * SEED * (4 + 2 * F(101, 100)) * U + U / 100
-    assert en < 15 * U
+    slope_budget = 55 if deep else 4
+    en = 2 * F(101, 100) * gv + 2 * SEED * (slope_budget + 2 * F(101, 100)) * U + U / 100
+    assert en < (132 if deep else 15) * U
     n = F(68, 10000)
     assert 2 * F(101, 100) * SEED + en < n
     c, d = F(16, 10000), F(26, 10**6)
@@ -331,16 +345,19 @@ def finish(gv):
     # c*(step-n)² + d*step*(step²-n²).
     dx = (c * n * n + d * n**3) / den
     cubic = c * dx**2 + d * step * dx * (step + n)
-    # Allow 20u absolute in c,d, 10u relative in rational evaluation.
-    cubic += en + 20 * U * (step**2 + step**3) + 11 * step * U
+    # Coefficient errors include the slope contribution to p; allow 10u
+    # relative in the rational step and a conservative absolute bound in c,d.
+    coeff = 100 if deep else 20
+    cubic += en + coeff * U * (step**2 + step**3) + 11 * step * U
     gres = F(54, 100) * cubic + g4 * step**4 / 24
     dy = gres / F(49, 100)
-    assert dy < 35 * U
+    assert dy < (180 if deep else 35) * U
     # h²/y differs by <=3u. Restoring output uses a binomial in w
     # with coefficients bounded by one, and one final rounding.
     w = F(13, 100000)
     assert (step / 56 + 3 * U) * (1 + 5 * U) < w
-    conv = dy / 110 + 30 * w * U + w**5 / (1 - w) + 30 * U**2
+    # Both corrected y and its exact root exceed 1499 in the far band.
+    conv = dy / (2998 if deep else 110) + 30 * w * U + w**5 / (1 - w) + 30 * U**2
     rho = ((1 + conv) * (1 + U) - 1) / (2 * U)
     assert rho < F(2, 3)
     print(f"Conditional AS1 relative error / (2u): {float(rho):.6f} < 2/3")
@@ -352,8 +369,10 @@ def main():
     verify_density(root)
     log_and_gaussian()
     seed()
-    quad = quadrature((root / "small/constants.rs").read_text())
-    finish(residual(quad))
+    for deep in (False, True):
+        print("1500 <= y < 3000" if deep else "56 < y < 1500")
+        quad = quadrature((root / "small/constants.rs").read_text(), deep)
+        finish(residual(quad, deep), deep)
 
 
 if __name__ == "__main__":

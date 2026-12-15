@@ -7,24 +7,32 @@ These deterministic sweeps are not a proof of global monotonicity.
 
 import argparse
 import math
+import random
 import statistics
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import stress_experimental_market as market
 
-SWEEP = r"""
-use implied_vol::{solver::Experimental, ImpliedBlackVolatility as M,
-                  ImpliedBlackVolatilityNormalised as N};
-
+RNG = r"""
 fn rng(mut x: u64) -> impl FnMut() -> f64 {
     move || {
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;
         (x >> 11) as f64 / (1_u64 << 53) as f64
     }
 }
+"""
 
+SWEEP = (
+    r"""
+use implied_vol::{solver::Experimental, ImpliedBlackVolatility as M,
+                  ImpliedBlackVolatilityNormalised as N};
+
+"""
+    + RNG
+    + r"""
 fn sweep(name: &str, a: f64, f: f64, k: f64, start: u64,
          pairs: u64, totals: &mut [u64; 2]) {
     let mut prev = 0.;
@@ -137,8 +145,39 @@ fn main() {
         }
         println!("{name} {} pairs: {} declines", totals[0], totals[1]);
     }
+
+    // Distinguish the normal/subnormal seam from the first nonzero
+    // quotient and from the first positive *input* quote. Use a separate
+    // stream so these controls cannot change the earlier populations.
+    let mut r = rng(0x3467_891a_b1a2_c3d4);
+    let mut norm = [0;2];
+    let mut market = [0;2];
+    let mut zero = [0;2];
+    let mut units = [0;2];
+    let mut prices = [0;2];
+    for i in 0..150000 {
+        let a = if i%3==0 {(-212.*r()).exp()} else {0.0001+9.9999*r()};
+        let f = (694.*r()).exp();
+        let k = f*a.max(0.0001).exp();
+        let p = f64::MIN_POSITIVE*(f.sqrt()*k.sqrt());
+        sweep("normal-edge",a,0.,k,f64::MIN_POSITIVE.to_bits()-16,32,&mut norm);
+        sweep("market-edge",a,f,k,p.to_bits()-16,32,&mut market);
+        let f = f.max(256.);
+        let k = f*a.max(0.0001).exp();
+        let b = f64::from_bits(1)*(0.5*(f.sqrt()*k.sqrt()));
+        sweep("round-to-zero",a,f,k,b.to_bits()-16,32,&mut zero);
+        if i<2048 {
+            sweep("units",a,0.,k,1,4096,&mut units);
+            sweep("prices",a,f,k,1,4096,&mut prices);
+        }
+    }
+    for (name,totals) in [("normal-edge",norm),("market-edge",market),
+                          ("round-to-zero",zero),("units",units),("prices",prices)] {
+        println!("{name} {} pairs: {} declines",totals[0],totals[1]);
+    }
 }
 """
+)
 
 
 def measure(root, path, label):
@@ -167,9 +206,7 @@ def compare(exes, name, rows, reversals):
     for j, (r, before, after) in enumerate(zip(rows, old, new)):
         exact = market.reference(r, after)
         if reversals and j % 2:
-            assert (
-                prev is not None and exact > prev and before < old[j - 1] and after >= new[j - 1]
-            ), r
+            assert prev is not None and exact > prev and before < old[j - 1] and after >= new[j - 1], r
         prev = exact
         for readings, result in zip(errors, (before, after)):
             readings.append(float(abs(exact - result) / math.ulp(float(exact))))
@@ -179,36 +216,126 @@ def compare(exes, name, rows, reversals):
         "quotes;",
         sum(a != b for a, b in zip(old, new)),
         "changed; mean/p99/max ULP:",
-        *(
-            f"{statistics.mean(v):.6f}/{sorted(v)[int(0.99 * len(v))]:.6f}/{max(v):.6f}"
-            for v in errors
-        ),
+        *(f"{statistics.mean(v):.6f}/{sorted(v)[int(0.99 * len(v))]:.6f}/{max(v):.6f}" for v in errors),
         flush=True,
     )
+
+
+def extreme_markets(n):
+    """Probe very small market quotes even if the quotient rounds to zero."""
+    g = random.Random(1234263)
+    tiny = math.ulp(0.0)
+    for tag in ["regular", "zero", "adjacent", "unit", "expiry", "maximal"]:
+        rows = []
+        while len(rows) < n:
+            a = g.uniform(0.001, 10.0)
+            f = math.exp(g.uniform(2, 697))
+            k = f * math.exp(a)
+            p = tiny * g.randrange(1, 2**52)
+            if tag == "regular":
+                p = (math.sqrt(f) * math.sqrt(k)) * sys.float_info.min * (0.5 + 0.499999 * g.random())
+            elif tag == "zero":
+                p = tiny * g.randint(1, 512)
+            elif tag == "adjacent":
+                k = math.nextafter(f, math.inf)
+            elif tag == "unit":
+                k = f * math.exp(g.uniform(0.0001, 0.3))
+                p = tiny
+            elif tag == "maximal":
+                k = math.nextafter(sys.float_info.max, 0)
+                f = math.nextafter(k, 0.0) if len(rows) % 8 == 2 else k * math.exp(-a)
+                p = tiny * g.randint(1, 10000)
+            b = p / (math.sqrt(f) * math.sqrt(k))
+            if not p < f or b >= sys.float_info.min or (tag == "zero" and b > 0):
+                continue
+            t = math.exp(g.uniform(-695, 695)) if tag == "expiry" else 1.0
+            rows.append((f, k, p, t))
+        yield "market-tiny-" + tag, rows
+
+
+def time_market(base, tmp):
+    """Matched, setup-free public market calls, including quotients rounding to zero."""
+    market.PROBE = (
+        "use implied_vol::{solver::Experimental, ImpliedBlackVolatility as M};\n"
+        + RNG
+        + r"""
+use std::{hint::black_box, time::Instant};
+fn main() {
+    let mut u = rng(0x2345_2354_982b_ca32);
+    let mut rows = Vec::new();
+    for i in 0..4096 {
+        let a = 0.0001+9.9999*u();
+        let f = (12.+682.*u()).exp();
+        let k = f*a.exp();
+        let p = match i%3 {
+            0 => f64::from_bits(1+(u()*255.) as u64),
+            1 => f64::MIN_POSITIVE*(f.sqrt()*k.sqrt())*(0.5+u()*0.4999),
+            _ => f64::from_bits(1)*(0.25*(f.sqrt()*k.sqrt())),
+        };
+        assert!(p>0. && p/(f.sqrt()*k.sqrt())<f64::MIN_POSITIVE);
+        rows.push(M::builder().forward(f).strike(k).option_price(p)
+                  .expiry(1.).is_call(true).build().unwrap());
+    }
+    let mut sum = 0.;
+    for n in [1,24,24,24] {
+        let begin = Instant::now();
+        for _ in 0..n {
+            for row in &rows {
+                sum += black_box(row).calculate_with::<Experimental>().unwrap();
+            }
+        }
+        let took = begin.elapsed().as_nanos();
+        if n>1 {println!("{}",took as f64/(n*rows.len()) as f64);}
+    }
+    assert!(black_box(sum)>0. && sum.is_finite());
+}
+"""
+    )
+    exes = [market.build(repo, tmp / f"timed{i}") for i, repo in enumerate([base, market.ROOT])]
+    med = statistics.median
+    samples = [[], []]
+    ratios = []
+    for i in range(16):
+        block = [[], []]
+        for j in [0, 1, 1, 0] if i % 2 == 0 else [1, 0, 0, 1]:
+            out = subprocess.check_output([exes[j]], text=True)
+            value = med(map(float, out.splitlines()))
+            block[j].append(value)
+            samples[j].append(value)
+        ratios.append(sum(block[1]) / sum(block[0]) - 1)
+    print(f"tiny market: {med(samples[0]):.2f} -> {med(samples[1]):.2f} ns/call, paired {med(ratios):+.2%}")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base", type=Path)
     p.add_argument("--roots", action="store_true")
+    p.add_argument(
+        "--time-market", action="store_true", help="time the scaled market route instead of sweeping"
+    )
     args = p.parse_args()
     if args.roots and not args.base:
         p.error("--roots requires --base")
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        if args.time_market:
+            if not args.base or args.roots:
+                p.error("--time-market requires --base and excludes --roots")
+            return time_market(args.base, tmp)
         if args.base:
             prior = measure(args.base, tmp, "baseline")
         changed = measure(market.ROOT, tmp, "candidate")
         if args.roots:
             probes = [
-                market.build(repo, tmp / f"probe{i}")
-                for i, repo in enumerate([args.base, market.ROOT])
+                market.build(repo, tmp / f"probe{i}") for i, repo in enumerate([args.base, market.ROOT])
             ]
             for name, rows in prior.items():
                 compare(probes, name, rows, True)
             for name, rows in market.density_cases(512):
                 if name == "market-mixed":
                     compare(probes, name, rows, False)
+            for name, rows in extreme_markets(2048):
+                compare(probes, name, rows, False)
         assert not changed, {k: v[:2] for k, v in changed.items()}
 
 

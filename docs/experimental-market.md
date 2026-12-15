@@ -40,9 +40,13 @@ positive time value:
   `s=sqrt(2*pi)*beta*(1+O(beta^2))` with a `2^600` scale carried through
   annualization; even when total volatility rounds to zero the annualized
   result may be representable.
-* For `a>10`, subnormal-unit upper tails and non-ATM quotes whose beta
-  would be subnormal or zero, build the log target from the smaller of
-  `g,v` and `m`. Subtract compensated logs rather than forming their ratio.
+* For `0<a<=10` and beta below the normal range (including rounded zero),
+  divide the time-value and scale mantissas, carrying the exponent
+  separately. This keeps the [same AS1 inverse](experimental-as1.md)
+  on both sides of the smallest normal beta.
+* For `a>10` or subnormal-unit upper tails, build the log target from
+  the smaller of `g,v` and `m`. Subtract compensated logs rather than
+  forming their ratio.
   The log solver reuses the existing safeguarded iteration when in range.
   The normalized route also accepts positive subnormal beta for `a>10`:
   now `a<2148 log(2)<1489` is necessary. Shift beta by 54 bits before
