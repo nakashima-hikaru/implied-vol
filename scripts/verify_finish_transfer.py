@@ -20,6 +20,7 @@ import struct
 from experimental_dispatch import verify_runtime_fma
 from seed_reduction import before_packing
 from verify_experimental_fastsum import verify as check_dominance
+from verify_experimental_improvements import verify as check_improvements
 from verify_large_direct import digest, normal_solve_source
 from verify_finish_scalar_bridge import (
     PINNED_SMALL_GIT_BLOB, git_blob_sha, restore_source,
@@ -231,6 +232,7 @@ def main():
         "exact_envelopes":envelopes,
         "finite_checks":finite,
         "fast_two_sum_dominance":check_dominance(args.source.parent),
+        "experimental_improvements":check_improvements(args.source.parent),
         "proof_scope":"scalar equivalences and local density bounds under inherited assumptions",
         "not_claimed":[
             "bitwise equivalence of the new density or a new inverse certificate",

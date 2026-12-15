@@ -2,7 +2,7 @@
 //!
 //! Odd moments are built at runtime by a short recurrence. Only D0 needs
 //! a fitted h polynomial; no independently fitted higher-moment rows remain.
-use super::{Pair, add, fma, sub};
+use super::{Pair, add, fma, sub, sum_error};
 static COEFF: [[f64; 16]; 17] = [
     [
         f64::from_bits(0x3fe7b289075dc90e),
@@ -461,109 +461,151 @@ pub(super) fn evaluate(h: Pair, t: Pair) -> Pair {
 )]
 #[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
 fn odd_series<const TERMS: usize>(h: Pair, t: Pair, d0: Pair) -> Pair {
-    // I3=(h^2+3)*I1-1. Preserve the argument and D0 lows before the
-    // higher moments use ordinary FMA; their errors are scaled by t^(2j).
     let H = h.hi * h.hi;
+    let T = t.hi * t.hi;
+    let t4 = T * T;
+    // Backward Clenshaw-like recurrence on odd-moment weights:
+    // u_j = 1/(2j+1)! + T*(H + 4j + 3)*u_{j+1} - (2j+3)(2j+2)*T^2*u_{j+2}.
+    // Const term counts keep the reciprocal factorials fixed, and the weights
+    // do not depend on D0 so the CPU can overlap them with base(h).
+    let mut u = 0.0;
+    let mut v = 0.0;
+    if TERMS > 15 {
+        let r = fma(
+            T * (H + 63.0),
+            u,
+            fma(-1056.0 * t4, v, 1.216125041553518e-34),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 14 {
+        let r = fma(
+            T * (H + 59.0),
+            u,
+            fma(-930.0 * t4, v, 1.1309962886447716e-31),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 13 {
+        let r = fma(
+            T * (H + 55.0),
+            u,
+            fma(-812.0 * t4, v, 9.183689863795546e-29),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 12 {
+        let r = fma(
+            T * (H + 51.0),
+            u,
+            fma(-702.0 * t4, v, 6.446950284384474e-26),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 11 {
+        let r = fma(
+            T * (H + 47.0),
+            u,
+            fma(-600.0 * t4, v, 3.868170170630684e-23),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 10 {
+        let r = fma(
+            T * (H + 43.0),
+            u,
+            fma(-506.0 * t4, v, 1.9572941063391263e-20),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 9 {
+        let r = fma(T * (H + 39.0), u, fma(-420.0 * t4, v, 8.22063524662433e-18));
+        v = u;
+        u = r;
+    }
+    if TERMS > 8 {
+        let r = fma(
+            T * (H + 35.0),
+            u,
+            fma(-342.0 * t4, v, 2.8114572543455206e-15),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 7 {
+        let r = fma(
+            T * (H + 31.0),
+            u,
+            fma(-272.0 * t4, v, 7.647163731819816e-13),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 6 {
+        let r = fma(
+            T * (H + 27.0),
+            u,
+            fma(-210.0 * t4, v, 1.6059043836821613e-10),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 5 {
+        let r = fma(
+            T * (H + 23.0),
+            u,
+            fma(-156.0 * t4, v, 2.505210838544172e-08),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 4 {
+        let r = fma(
+            T * (H + 19.0),
+            u,
+            fma(-110.0 * t4, v, 2.7557319223985893e-06),
+        );
+        v = u;
+        u = r;
+    }
+    if TERMS > 3 {
+        let r = fma(T * (H + 15.0), u, fma(-72.0 * t4, v, 0.0001984126984126984));
+        v = u;
+        u = r;
+    }
+    if TERMS > 2 {
+        let r = fma(T * (H + 11.0), u, fma(-42.0 * t4, v, 0.008333333333333333));
+        v = u;
+        u = r;
+    }
+    if TERMS > 1 {
+        let r = fma(T * (H + 7.0), u, fma(-20.0 * t4, v, 1.0 / 6.0));
+        v = u;
+        u = r;
+    }
+    // I3=(h^2+3)*I1-1. Preserve the argument and D0 lows before combining.
     let Hlo = fma(h.hi, h.hi, -H) + 2.0 * h.hi * h.lo;
     let a = H + 3.0;
     let alo = ((H - a) + 3.0) + Hlo;
     let i3 = fma(a, d0.hi, -1.0) + fma(a, d0.lo, alo * d0.hi);
-    let mut prev = d0.hi;
-    let mut cur = i3;
-    let mut cs = [0.0; TERMS];
-    cs[1] = i3 * (1.0 / 6.0);
-    // I_(n+2)=(h^2+2n+1)*I_n-n(n-1)*I_(n-2), for odd n>=3.
-    // Const term counts keep the reciprocal factorials and short recurrence
-    // stages fixed. The source certificate checks their represented bits.
-    if TERMS > 2 {
-        let next = fma(H + 7.0, cur, -6.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[2] = cur * 0.008333333333333333;
-    }
-    if TERMS > 3 {
-        let next = fma(H + 11.0, cur, -20.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[3] = cur * 0.0001984126984126984;
-    }
-    if TERMS > 4 {
-        let next = fma(H + 15.0, cur, -42.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[4] = cur * 2.7557319223985893e-06;
-    }
-    if TERMS > 5 {
-        let next = fma(H + 19.0, cur, -72.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[5] = cur * 2.505210838544172e-08;
-    }
-    if TERMS > 6 {
-        let next = fma(H + 23.0, cur, -110.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[6] = cur * 1.6059043836821613e-10;
-    }
-    if TERMS > 7 {
-        let next = fma(H + 27.0, cur, -156.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[7] = cur * 7.647163731819816e-13;
-    }
-    if TERMS > 8 {
-        let next = fma(H + 31.0, cur, -210.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[8] = cur * 2.8114572543455206e-15;
-    }
-    if TERMS > 9 {
-        let next = fma(H + 35.0, cur, -272.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[9] = cur * 8.22063524662433e-18;
-    }
-    if TERMS > 10 {
-        let next = fma(H + 39.0, cur, -342.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[10] = cur * 1.9572941063391263e-20;
-    }
-    if TERMS > 11 {
-        let next = fma(H + 43.0, cur, -420.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[11] = cur * 3.868170170630684e-23;
-    }
-    if TERMS > 12 {
-        let next = fma(H + 47.0, cur, -506.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[12] = cur * 6.446950284384474e-26;
-    }
-    if TERMS > 13 {
-        let next = fma(H + 51.0, cur, -600.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[13] = cur * 9.183689863795546e-29;
-    }
-    if TERMS > 14 {
-        let next = fma(H + 55.0, cur, -702.0 * prev);
-        prev = cur;
-        cur = next;
-        cs[14] = cur * 1.1309962886447716e-31;
-    }
-    if TERMS > 15 {
-        let next = fma(H + 59.0, cur, -812.0 * prev);
-        cur = next;
-        cs[15] = cur * 1.216125041553518e-34;
-    }
-    let T = t.hi * t.hi;
-    let mut r = 0.0;
-    for j in (1..TERMS).rev() {
-        r = fma(r, T, cs[j]);
-    }
-    add(d0, Pair::from(T * r))
+    // Compensate D = D0 + T*(I3*u_1 - 6*T*u_2*D0) to preserve the < u
+    // error budget where I3*u_1 and 6*T*u_2*D0 partially cancel at large h.
+    let q = -6.0 * T * v;
+    let p1 = i3 * u;
+    let p1_lo = fma(i3, u, -p1);
+    let p2 = q * d0.hi;
+    let p2_lo = fma(q, d0.hi, -p2) + q * d0.lo;
+    let r_hi = p1 + p2;
+    let r_lo = sum_error(p1, p2, r_hi) + (p1_lo + p2_lo);
+    let tr_hi = T * r_hi;
+    let tr_lo = fma(T, r_hi, -tr_hi) + T * r_lo;
+    add(d0, Pair::new(tr_hi, tr_lo))
 }
 
 #[cfg(test)]

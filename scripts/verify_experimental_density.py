@@ -138,7 +138,7 @@ def verify(root):
     # The modified upper route is deliberately NOT the old upper algorithm.
     # Pin the whole live route, including every FMA dispatch annotation.
     assert sha256((root/'small/upper.rs').read_bytes()).hexdigest() == (
-        'a487eb799ec58adafa53e996cfdf9dfc9ffee433198704536443982ba4b536fe'), 'upper binding'
+        '80cdf101ece2637f68e0d0213747797a70c0a71c167a91bf42491b8c10726d73'), 'upper binding'
     large = (root/'large.rs').read_text()
     integer = large[large.index('struct U256'):large.index('/// The shared v40 fixed-cap route.')]
     assert sha256(integer.encode()).hexdigest() == (

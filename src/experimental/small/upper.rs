@@ -14,9 +14,9 @@ fn gap_ratio(gap: Pair, cap: Pair) -> Pair {
 #[inline]
 fn gap_refined(a: f64, b: f64) -> Pair {
     let r = -a / 2.0;
-    let mut p = exponential_coefficients[18];
+    let mut p = FACINV[20];
     for k in (0..18).rev() {
-        p = add(mul(p, Pair::from(r)), exponential_coefficients[k]);
+        p = add(mul(p, Pair::from(r)), FACINV[k + 2]);
     }
     add(
         add(sub(Pair::from(1.0), Pair::from(b)), Pair::from(r)),
@@ -271,7 +271,7 @@ fn compact_mills_sum(x: f64, xl: f64, y: f64, yl: f64) -> Pair {
     let b = &M_COEFF_HI[(ky + 12) as usize];
     let xr = x - (2 * kx + 1) as f64 * 0.25;
     let yr = y - (2 * ky + 1) as f64 * 0.25;
-    let n = usize::from(upper_degrees[0][kx as usize].max(upper_degrees[0][ky as usize]));
+    let n = usize::from(upper_degrees[kx as usize].max(upper_degrees[ky as usize]));
     let h = F64x2::new(xr, yr);
     let mut p = F64x2::new(a[n], b[n]);
     for j in (1..n).rev() {

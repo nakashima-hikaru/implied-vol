@@ -41,9 +41,9 @@ PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH = '1e22d4bec88503d4cf604f5d7665e2b78
 CENTRAL_FILE_HASH = 'a3a8bb20833fe25c4731c488e38503123b15747b9a3e1f61a655d535027e770b'
 # The self-contained AS1 proof binds the current dispatcher and constants
 # directly. With --reference-root also replay the historical seed bridge.
-LIVE_SMALL = 'e9c04b87184569965dd8d4aa2fac380ebaab02de95b8b0b62891b842c00bf288'
-LIVE_MARKET = '8150fd301dad9676566a4d53745829418435dc77e2ad80211a91d6c9bcf03aa9'
-LIVE_CONSTANTS = 'efa842dc1a7b8e132cbca3b2169d4648ca0259992f781133fd335ab6cfdb52da'
+LIVE_SMALL = '43d015d5b85fffe2ece1321b96a040777f315232a2868159e8996b4888c08c46'
+LIVE_MARKET = '3c1ee2738234bf53e7665b6986b8e8df2ecd565eab30aef0d80adcb8e831d088'
+LIVE_CONSTANTS = '9d57533fdcf9ba086b0eec1940d20106a0ceecbcce709aeb76a3e46a0a3dbb3b'
 SMALL_FILE_HASHES = {
     'd0_cubic_inverse_compact_mills': '711bde18c91e67c18645581e61ce2b3a3fce95b79794281b783537a4aa19b7af',
 }
@@ -208,11 +208,13 @@ def verify_source(path, reference_root=None):
     # This structural check supplements the new whole-file binding. It uses
     # the old source as authority rather than accepting regenerated constants.
     assert constants.count('mills_degree: [u8; 44]')==1
-    assert constants.count('upper_degrees: [[u8; 32]; 6]')==1
-    restored=constants.replace('mills_degree: [u8; 44]','mills_degree: [usize; 44]')
-    restored=restored.replace('upper_degrees: [[u8; 32]; 6]','upper_degrees: [[usize; 32]; 6]')
-    got=hashlib.sha256(restored.encode()).hexdigest()
-    if not (live and reference_root is None):
+    if live and reference_root is None:
+        assert constants.count('upper_degrees: [u8; 32]')==1
+    else:
+        assert constants.count('upper_degrees: [[u8; 32]; 6]')==1
+        restored=constants.replace('mills_degree: [u8; 44]','mills_degree: [usize; 44]')
+        restored=restored.replace('upper_degrees: [[u8; 32]; 6]','upper_degrees: [[usize; 32]; 6]')
+        got=hashlib.sha256(restored.encode()).hexdigest()
         assert got==PRE_COMPACTION_CONSTANTS_WITHOUT_MILLS_HASH,('unchanged non-Mills constants',got)
     for name in ['RULE1','RULE2','RULE3']:
         section=constants.split('static '+name+':',1)[1].split('=',1)[1].split('];',1)[0]

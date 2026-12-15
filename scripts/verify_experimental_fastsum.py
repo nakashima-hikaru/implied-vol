@@ -57,7 +57,7 @@ def verify(root):
     d0 = table(root / "small/direct_d.rs", "COEFF")
     mills = table(root / "mills_constants.rs", "M_COEFF_HI")
     assert len(d0) == 17 and all(len(c) == 16 for c in d0)
-    assert len(mills) == 44 and all(len(c) == 25 for c in mills)
+    assert len(mills) == 44 and all(len(c) == 19 for c in mills)
     assert "if kx >= 7 && ky >= 7" in (root / "small.rs").read_text()
     assert "err += (product - (sum - c[i]))" in (root / "small/direct_d.rs").read_text()
     assert "er + ((prod - (sm - c)) + cl)" in (root / "small/upper.rs").read_text()

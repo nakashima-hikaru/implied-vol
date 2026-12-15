@@ -238,3 +238,83 @@ fn normalized_quotes_retain_the_gap_at_the_last_bit() {
         assert!(normalized(a, b.next_down()).unwrap() < normalized(a, b).unwrap());
     }
 }
+
+#[test]
+fn tiny_atm_matches_multiprecision_and_is_monotone_across_seams() {
+    // Independent 120-digit sqrt(8)*erfinv(b) roots for a = 0, b <= 2^-28.
+    const CASES: &[(u64, u64)] = &[
+        (0x3e28_9c3a_648a_46c4, 0x3e3e_d82a_39a0_53af),
+        (0x3e30_0000_0000_0000, 0x3e44_0d93_1ff6_2706),
+        (0x3e2f_ffff_ffff_ffff, 0x3e44_0d93_1ff6_2705),
+        (0x3e20_0000_0000_0000, 0x3e34_0d93_1ff6_2706),
+        (0x3d70_0000_0000_0000, 0x3d84_0d93_1ff6_2706),
+        (0x358d_ee7a_4ad4_b81f, 0x35a2_c1be_edda_6584),
+        (0x2b2b_ff2e_e48e_0530, 0x2b41_8b5d_b21b_9826),
+        (0x2b2b_ff2e_e48e_052f, 0x2b41_8b5d_b21b_9826),
+        (0x1668_7e92_154e_f7ac, 0x167e_b2fe_ad20_3a52),
+        (0x0010_0000_0000_0000, 0x0024_0d93_1ff6_2706),
+    ];
+    for &(b_bits, want_bits) in CASES {
+        let got = normalized(0.0, f64::from_bits(b_bits)).expect("tiny ATM");
+        assert_eq!(got.to_bits(), want_bits, "b={b_bits:#018x}");
+    }
+    // Seam monotonicity around 2^-28, 1e-100, and MIN_POSITIVE.
+    for center in [
+        f64::from_bits(0x3e30_0000_0000_0000),
+        1e-100,
+        f64::MIN_POSITIVE,
+    ] {
+        let mut x = center;
+        for _ in 0..64 {
+            x = x.next_down();
+        }
+        let mut prev = normalized(0.0, x).expect("below seam");
+        for _ in 0..128 {
+            x = x.next_up();
+            let cur = normalized(0.0, x).expect("across seam");
+            assert!(cur >= prev, "reversal at {x:e}: {prev:e} -> {cur:e}");
+            prev = cur;
+        }
+    }
+}
+
+#[test]
+fn market_wide_upper_skip_is_monotone_across_half_cap_seam() {
+    for &(f, k) in &[
+        (100.0_f64, 170.0_f64),
+        (170.0, 100.0),
+        (1.0, 50.0),
+        (50.0, 1.0),
+        (1e-50, 1e-46),
+        (1e100, 1e96),
+    ] {
+        let m = f.min(k);
+        let intr = (f - k).max(0.0);
+        let cap = f;
+        // Walk across the half-cap seam and the 16*eps skip boundary.
+        let offsets = [
+            0.5 - 32.0 * f64::EPSILON,
+            0.5,
+            0.5 + 8.0 * f64::EPSILON,
+            0.5 + 16.0 * f64::EPSILON,
+            0.5 + 17.0 * f64::EPSILON,
+            0.5 + 64.0 * f64::EPSILON,
+            0.6,
+        ];
+        // Larger gap => smaller price => non-increasing volatility.
+        let mut prev = f64::INFINITY;
+        for &g in &offsets {
+            let p = cap - g * m;
+            if p <= intr || p >= cap {
+                continue;
+            }
+            let got = market(f, k, p, 1.0, true).expect("interior quote");
+            assert_eq!(market(k, f, p, 1.0, false), Some(got));
+            assert!(
+                got <= prev,
+                "f={f:e}, k={k:e}, gap/m={g}: {prev:e} -> {got:e}"
+            );
+            prev = got;
+        }
+    }
+}

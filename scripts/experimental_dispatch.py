@@ -93,8 +93,8 @@ def verify_runtime_fma(root):
 
     direct = restore_inline((root/'small/direct_d.rs').read_text(), ('base', 'odd_series'))
     if sha256(direct.encode()).hexdigest() != (
-            '5c6ed74a6f1b619506f46299fbf0c100057a8988cd7c4effc23c485ebd65a712'):
-        raise ValueError("non-dispatch change in direct-D")
+            '0fb38e6b8c3e490712674f45740552905e3a9647fb7a21b3ba05186639e9d93e'):
+        raise ValueError("unreviewed change in direct-D")
     # Upper is no longer a dispatch-only change. Bind its entire new source,
     # including the wrappers, rather than claim the old upper equivalence.
     return verify_density(root)

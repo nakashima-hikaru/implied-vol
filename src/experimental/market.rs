@@ -54,8 +54,12 @@ pub(crate) fn invert(price: f64, f: f64, k: f64, t: f64, cap: f64, intrinsic: f6
             // quote normalizes above 2^-61.
             small::market_tail(a, tv, f.sqrt() * k.sqrt())
         } else {
-            let total = small::solve(a, b);
-            if total.is_finite() && gap <= m * (limit + 16.0 * f64::EPSILON) {
+            let in_seam_band = gap <= m * (limit + 16.0 * f64::EPSILON);
+            // When limit == 0.5 and gap exceeds m*(0.5 + 16*eps), the normalized
+            // quote stays strictly below 0.5*exp(-a/2), so wide_upper cannot accept.
+            let allow_wide_upper = limit != 0.5 || in_seam_band;
+            let total = small::solve_with_upper(a, b, allow_wide_upper);
+            if total.is_finite() && in_seam_band {
                 // Rounded beta can place a quote just below the switch
                 // above its exact boundary. Limit the lower-side result
                 // to the seam value only in this thin rounding band.

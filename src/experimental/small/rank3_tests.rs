@@ -32,16 +32,39 @@ fn original_layout<
     result
 }
 
+fn unpack_original<
+    const X_DEGREE: usize,
+    const Y_DEGREE: usize,
+    const OLD_LANES: usize,
+    const OLD_LENGTH: usize,
+>(
+    packed: &[f64],
+    rank: usize,
+) -> [f64; OLD_LENGTH] {
+    let old_half = OLD_LANES / 2;
+    let mut out = [0.0; OLD_LENGTH];
+    let mut src = 0;
+    for (j, slot) in out.iter_mut().enumerate() {
+        let keep = (j % old_half) < rank && (j % OLD_LANES < old_half || j / OLD_LANES <= Y_DEGREE);
+        if keep {
+            *slot = packed[src];
+            src += 1;
+        }
+    }
+    assert_eq!(src, packed.len());
+    out
+}
+
 fn check_table<
     const X_DEGREE: usize,
     const Y_DEGREE: usize,
-    const LANES: usize,
-    const LENGTH: usize,
+    const OLD_LANES: usize,
+    const OLD_LENGTH: usize,
 >(
-    c: &[f64; LENGTH],
-    rank: usize,
+    table: (&[f64], usize),
 ) {
-    assert_eq!(rank, 3);
+    let (packed, rank) = table;
+    let padded = unpack_original::<X_DEGREE, Y_DEGREE, OLD_LANES, OLD_LENGTH>(packed, rank);
     let inputs = [
         -1.0,
         -0.999_999_999_999_999_9,
@@ -60,44 +83,46 @@ fn check_table<
     ];
     for &x in &inputs {
         for &y in &inputs {
-            let got = rank_seed_shape::<X_DEGREE, Y_DEGREE, LANES, LENGTH>(c, rank, x, y);
-            let expected = original_layout::<X_DEGREE, Y_DEGREE, LANES, LENGTH>(c, rank, x, y);
+            let got = if X_DEGREE == 8 {
+                rank_seed::<8>(table, x, y)
+            } else {
+                adaptive_rank_seed(table, [X_DEGREE as u8, Y_DEGREE as u8], x, y)
+            };
+            let expected =
+                original_layout::<X_DEGREE, Y_DEGREE, OLD_LANES, OLD_LENGTH>(&padded, rank, x, y);
             assert_eq!(
                 got.to_bits(),
                 expected.to_bits(),
-                "degrees={X_DEGREE}/{Y_DEGREE}, x={x}, y={y}"
+                "rank={rank}, degrees={X_DEGREE}/{Y_DEGREE}, x={x}, y={y}"
             );
         }
     }
 }
 
 #[test]
-fn all_rank_three_seed_tables_preserve_original_bits() {
-    for (index, &(c, rank)) in small_lr.iter().enumerate() {
-        if rank != 3 {
-            continue;
-        }
-        match SMALL_RANK_DEGREES[index] {
-            [6, 5] => check_table::<6, 5, 8, 56>(c.first_chunk::<56>().unwrap(), rank),
-            [7, 5] => check_table::<7, 5, 8, 64>(c.first_chunk::<64>().unwrap(), rank),
-            degrees => panic!("unexpected small degrees: {degrees:?}"),
+fn all_rank_seed_tables_preserve_original_bits() {
+    for (index, &table) in small_lr.iter().enumerate() {
+        match (table.1 <= 2, SMALL_RANK_DEGREES[index]) {
+            (true, [6, 5]) => check_table::<6, 5, 4, 28>(table),
+            (false, [6, 5]) => check_table::<6, 5, 8, 56>(table),
+            (false, [7, 5]) => check_table::<7, 5, 8, 64>(table),
+            other => panic!("unexpected small shape: {other:?}"),
         }
     }
-    for (index, &(c, rank)) in core_lr.iter().enumerate() {
-        if rank != 3 {
-            continue;
-        }
-        match CORE_RANK_DEGREES[index] {
-            [6, 5] => check_table::<6, 5, 8, 56>(c.first_chunk::<56>().unwrap(), rank),
-            [6, 6] => check_table::<6, 6, 8, 56>(c.first_chunk::<56>().unwrap(), rank),
-            [7, 5] => check_table::<7, 5, 8, 64>(c.first_chunk::<64>().unwrap(), rank),
-            [7, 6] => check_table::<7, 6, 8, 64>(c.first_chunk::<64>().unwrap(), rank),
-            degrees => panic!("unexpected core degrees: {degrees:?}"),
+    for (index, &table) in core_lr.iter().enumerate() {
+        match (table.1 <= 2, CORE_RANK_DEGREES[index]) {
+            (false, [6, 5]) => check_table::<6, 5, 8, 56>(table),
+            (false, [6, 6]) => check_table::<6, 6, 8, 56>(table),
+            (false, [7, 5]) => check_table::<7, 5, 8, 64>(table),
+            (false, [7, 6]) => check_table::<7, 6, 8, 64>(table),
+            other => panic!("unexpected core shape: {other:?}"),
         }
     }
-    for &(c, rank) in &factors {
-        if rank == 3 {
-            check_table::<8, 8, 8, 72>(c.first_chunk::<72>().unwrap(), rank);
+    for &table in &factors {
+        if table.1 <= 2 {
+            check_table::<8, 8, 4, 36>(table);
+        } else {
+            check_table::<8, 8, 8, 72>(table);
         }
     }
 }

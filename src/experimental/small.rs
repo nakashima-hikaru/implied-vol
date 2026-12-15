@@ -304,20 +304,26 @@ fn rank_seed<const DEGREE: usize>(t: (&[f64], usize), x: f64, y: f64) -> f64 {
     // The upper-gap tables retain their original degree-eight factors.
     const { assert!(DEGREE == 8) };
     let (c, rank) = t;
-    if rank <= 2 {
-        rank_seed_shape::<8, 8, 4, 36>(
+    match rank {
+        2 => rank_seed_shape::<8, 8, 4, 36>(
             c.first_chunk::<36>().expect("rank coefficients"),
             rank,
             x,
             y,
-        )
-    } else {
-        rank_seed_shape::<8, 8, 8, 72>(
+        ),
+        3 => rank_seed_shape::<8, 8, 6, 54>(
+            c.first_chunk::<54>().expect("rank coefficients"),
+            rank,
+            x,
+            y,
+        ),
+        4 => rank_seed_shape::<8, 8, 8, 72>(
             c.first_chunk::<72>().expect("rank coefficients"),
             rank,
             x,
             y,
-        )
+        ),
+        _ => unreachable!("rank factors"),
     }
 }
 #[inline]
@@ -330,35 +336,41 @@ fn adaptive_rank_seed(t: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64) -> f
     inline(always)
 )]
 fn adaptive_rank_seed_kernel(t: (&[f64], usize), degrees: [u8; 2], x: f64, y: f64) -> f64 {
-    // Generated per-table degrees select fixed Horner chains and array sizes.
+    // Generated per-table degrees select fixed Horner chains and packed array sizes.
     let (c, rank) = t;
-    match (rank <= 2, degrees) {
-        (true, [6, 5]) => rank_seed_shape::<6, 5, 4, 28>(
-            c.first_chunk::<28>().expect("rank coefficients"),
+    match (rank, degrees) {
+        (2, [6, 5]) => rank_seed_shape::<6, 5, 4, 26>(
+            c.first_chunk::<26>().expect("rank coefficients"),
             rank,
             x,
             y,
         ),
-        (false, [6, 5]) => rank_seed_shape::<6, 5, 8, 56>(
+        (3, [6, 5]) => rank_seed_shape::<6, 5, 6, 39>(
+            c.first_chunk::<39>().expect("rank coefficients"),
+            rank,
+            x,
+            y,
+        ),
+        (3, [6, 6]) => rank_seed_shape::<6, 6, 6, 42>(
+            c.first_chunk::<42>().expect("rank coefficients"),
+            rank,
+            x,
+            y,
+        ),
+        (4, [6, 6]) => rank_seed_shape::<6, 6, 8, 56>(
             c.first_chunk::<56>().expect("rank coefficients"),
             rank,
             x,
             y,
         ),
-        (false, [6, 6]) => rank_seed_shape::<6, 6, 8, 56>(
+        (4, [7, 5]) => rank_seed_shape::<7, 5, 8, 56>(
             c.first_chunk::<56>().expect("rank coefficients"),
             rank,
             x,
             y,
         ),
-        (false, [7, 5]) => rank_seed_shape::<7, 5, 8, 64>(
-            c.first_chunk::<64>().expect("rank coefficients"),
-            rank,
-            x,
-            y,
-        ),
-        (false, [7, 6]) => rank_seed_shape::<7, 6, 8, 64>(
-            c.first_chunk::<64>().expect("rank coefficients"),
+        (4, [7, 6]) => rank_seed_shape::<7, 6, 8, 60>(
+            c.first_chunk::<60>().expect("rank coefficients"),
             rank,
             x,
             y,
@@ -383,26 +395,36 @@ fn rank_seed_shape<
     y: f64,
 ) -> f64 {
     const {
-        assert!(X_DEGREE >= Y_DEGREE);
-        assert!(LENGTH == (X_DEGREE + 1) * LANES);
+        assert!(X_DEGREE >= Y_DEGREE && X_DEGREE <= Y_DEGREE + 2);
+        assert!(LANES.is_multiple_of(2) && LANES <= 8);
+        assert!(LENGTH == (X_DEGREE + Y_DEGREE + 2) * (LANES / 2));
     }
     let half = LANES / 2;
-    assert!(rank <= half, "rank factors");
+    assert!(rank == half, "rank factors");
+    let x_top = if X_DEGREE > Y_DEGREE {
+        LENGTH - half
+    } else {
+        X_DEGREE * LANES
+    };
     let mut values = [0.0; 8];
-    if rank == 3 && LANES == 8 {
+    if rank == 3 && LANES == 6 {
         // Evaluate the two live paired factors with the original SIMD Horner
-        // chains. The third x/y factors use independent scalar fused chains;
-        // the fourth pair is dead for rank three and need not be evaluated.
+        // chains. The third x/y factors use independent scalar fused chains.
         for k in [0, half] {
             let z = F64x2::splat(if k == 0 { x } else { y });
             let n = if k == 0 { X_DEGREE } else { Y_DEGREE };
-            let mut v = F64x2::new(c[n * LANES + k], c[n * LANES + k + 1]);
+            let top = if k == 0 {
+                x_top
+            } else {
+                Y_DEGREE * LANES + half
+            };
+            let mut v = F64x2::new(c[top], c[top + 1]);
             for j in (0..n).rev() {
                 v = v.mul_add(z, F64x2::new(c[j * LANES + k], c[j * LANES + k + 1]));
             }
             values[k..k + 2].copy_from_slice(&v.to_array());
         }
-        let mut last_x = c[X_DEGREE * LANES + 2];
+        let mut last_x = c[x_top + 2];
         for j in (0..X_DEGREE).rev() {
             last_x = fma(last_x, x, c[j * LANES + 2]);
         }
@@ -414,12 +436,17 @@ fn rank_seed_shape<
         }
         values[half + 2] = last_y;
     } else {
-        // Rank-two tables already use four lanes. Full-rank tables retain
-        // the original degree-specific two-lane Horner evaluations.
+        // Rank-two tables use four lanes; rank-four tables use eight lanes.
+        // Both retain the original degree-specific two-lane Horner evaluations.
         for k in (0..LANES).step_by(2) {
             let z = F64x2::splat(if k < half { x } else { y });
             let n = if k < half { X_DEGREE } else { Y_DEGREE };
-            let mut v = F64x2::new(c[n * LANES + k], c[n * LANES + k + 1]);
+            let top = if k < half {
+                x_top + k
+            } else {
+                Y_DEGREE * LANES + k
+            };
+            let mut v = F64x2::new(c[top], c[top + 1]);
             for j in (0..n).rev() {
                 v = v.mul_add(z, F64x2::new(c[j * LANES + k], c[j * LANES + k + 1]));
             }
@@ -550,7 +577,28 @@ fn near_atm(a: f64, b: f64) -> f64 {
     add(s, Pair::from(correction)).value()
 }
 
+#[cfg_attr(
+    all(target_arch = "x86_64", not(target_feature = "fma")),
+    inline(always)
+)]
+#[cfg_attr(not(all(target_arch = "x86_64", not(target_feature = "fma"))), inline)]
+fn tiny_atm(b: f64) -> f64 {
+    // For a = 0 and 1e-100 <= b <= 2^-28:
+    // s = sqrt(8)*erfinv(b) = sqrt(2*pi)*b*(1 + pi*b^2/12 + O(b^4)).
+    // The omitted (7*pi^2/480)*b^4 term is < 2^-114 relative.
+    // Split sqrt(2*pi) into hi + lo so the final FMA rounds once to <= (0.5 + 2^-50) ULP.
+    const SQRT_TAU_HI: f64 = f64::from_bits(0x40040d931ff62706);
+    const SQRT_TAU_LO: f64 = -f64::from_bits(0x3caa6a0d6f814637);
+    const CUBIC_COEFF: f64 = f64::from_bits(0x3fe4ffddeaa22dc8);
+    fma(SQRT_TAU_HI, b, b * fma(b * b, CUBIC_COEFF, SQRT_TAU_LO))
+}
+
+#[inline]
 pub(crate) fn solve(a: f64, b: f64) -> f64 {
+    solve_with_upper(a, b, true)
+}
+
+pub(super) fn solve_with_upper(a: f64, b: f64, allow_wide_upper: bool) -> f64 {
     if !(a >= 0.0 && a <= 10.0 && a.is_finite() && b > 0.0 && b <= 1.0 && b.is_finite()) {
         return f64::NAN;
     }
@@ -561,7 +609,7 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
         let s = if b > f64::from_bits(0x3e30000000000000) {
             fma_kernel!(central::atm(b))
         } else {
-            f64::from_bits(0x4006a09e667f3bcd) * crate::experimental::math::erfinv(b)
+            fma_kernel!(tiny_atm(b))
         };
         return if s > 0.0 && s < 1e300 { s } else { f64::NAN };
     }
@@ -597,7 +645,7 @@ pub(crate) fn solve(a: f64, b: f64) -> f64 {
     }
     // For validated 0.5<=a<=10, ln(2)>0.5 gives exp(-a/2)>=2^-a
     // >=2^-ceil(a). The normal dyadic floor is constructed exactly.
-    if a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
+    if allow_wide_upper && a >= 0.5 && b > f64::from_bits((1022_u64 - a.ceil() as u64) << 52) {
         let (s, terminal) = fma_kernel!(upper::wide_upper(a, b));
         if terminal || positive(s) {
             return s;
