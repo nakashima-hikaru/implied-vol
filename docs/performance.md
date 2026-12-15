@@ -2,8 +2,8 @@
 
 ## Local comparison
 
-Median calculation times measured on 2026-10-06 with Apple M1, macOS 27.0.1,
-Rust 1.98.1, native CPU optimization, and LTO. All four solvers use the same
+Median calculation times measured on 2026-12-16 with Apple M1, macOS 27.2.1,
+Rust 1.100.1, native CPU optimization, and LTO. All four solvers use the same
 executable with `flashiv,experimental` enabled and the optional `fma` feature
 disabled. Prices and builders are prepared before timing.
 
@@ -14,22 +14,22 @@ cold caches, parallel batches, tail latency, and native Windows are not covered.
 
 | Input | Hybrid | Jaeckel | FlashIv | Experimental |
 |---|---:|---:|---:|---:|
-| ATM | 7.6 ns | 7.6 ns | 162.1 ns | 10.4 ns |
-| Lowest region | 181.7 ns | 262.3 ns | 146.4 ns | 105.4 ns |
-| Lower middle | 111.2 ns | 109.2 ns | 158.5 ns | 107.5 ns |
-| Upper middle | 112.3 ns | 110.5 ns | 160.3 ns | 130.5 ns |
-| Highest region | 187.5 ns | 183.5 ns | 175.0 ns | 90.8 ns |
-| Near ATM | 104.8 ns | 102.4 ns | 165.3 ns | 74.9 ns |
-| Near ATM, wider | 95.3 ns | 93.7 ns | 164.2 ns | 111.5 ns |
-| Mixed normalized | 176.9 ns | 198.1 ns | 178.0 ns | 123.9 ns |
-| Mixed full API | 197.1 ns | 219.2 ns | 200.2 ns | 140.6 ns |
-| Deep OTM, full API | 127.9 ns | 127.7 ns | 186.4 ns | 126.7 ns |
-| Near-ATM short expiry, full API | 169.9 ns | 171.1 ns | 190.6 ns | 92.7 ns |
-| OTM long expiry, full API | 133.9 ns | 135.7 ns | 191.1 ns | 150.7 ns |
+| ATM | 9.0 ns | 8.9 ns | 164.7 ns | 10.4 ns |
+| Lowest region | 184.7 ns | 278.7 ns | 160.3 ns | 86.1 ns |
+| Lower middle | 122.0 ns | 120.2 ns | 167.4 ns | 82.1 ns |
+| Upper middle | 126.3 ns | 124.2 ns | 169.1 ns | 108.2 ns |
+| Highest region | 213.2 ns | 211.4 ns | 180.5 ns | 90.5 ns |
+| Near ATM | 104.7 ns | 102.5 ns | 166.0 ns | 56.5 ns |
+| Near ATM, wider | 97.1 ns | 93.7 ns | 162.8 ns | 56.5 ns |
+| Mixed normalized | 192.6 ns | 213.9 ns | 188.7 ns | 104.9 ns |
+| Mixed full API | 210.3 ns | 230.8 ns | 210.3 ns | 106.7 ns |
+| Deep OTM, full API | 140.9 ns | 141.0 ns | 188.8 ns | 102.0 ns |
+| Near-ATM short expiry, full API | 171.2 ns | 170.9 ns | 187.0 ns | 71.2 ns |
+| OTM long expiry, full API | 148.3 ns | 147.3 ns | 195.4 ns | 123.2 ns |
 
-Experimental uses 30.0%/28.7% less time than Hybrid on the mixed normalized/full
-workloads. Upper-middle, wider near-ATM, and OTM long-expiry full-API inputs favor
-Hybrid or Jaeckel. Choose a solver using both speed and accuracy for your inputs.
+Experimental uses 45.5%/49.3% less time than Hybrid on the mixed normalized/full
+workloads. Only the fixed ATM input favors Hybrid or Jaeckel. Choose a solver
+using both speed and accuracy for your inputs.
 
 ### Accuracy
 

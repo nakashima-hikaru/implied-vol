@@ -1,10 +1,10 @@
 {
   "performance": {
-    "measured_on": "2026-10-06",
-    "source_revision": "0a7b468a9052909abb773f20f0f8b42cb66ec4cf",
+    "measured_on": "2026-12-16",
+    "source_revision": "96a62b40e904683e3e309435e0bb54c24d41ce5b",
     "cpu": "Apple M1",
-    "host": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
-    "compiler": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "features": "flashiv,experimental",
     "rustflags": "-C target-cpu=native",
     "profile": "bench, lto=true",
@@ -18,87 +18,87 @@
     "results": [
       {
         "input": "atm",
-        "hybrid_ns": 7.604685,
-        "jaeckel_ns": 7.596982499999999,
-        "flashiv_ns": 162.05239749999998,
-        "experimental_ns": 10.4180225
+        "hybrid_ns": 8.9569775,
+        "jaeckel_ns": 8.9325025,
+        "flashiv_ns": 164.67260499999998,
+        "experimental_ns": 10.35281
       },
       {
         "input": "lowest",
-        "hybrid_ns": 181.6685425,
-        "jaeckel_ns": 262.32426999999996,
-        "flashiv_ns": 146.4369775,
-        "experimental_ns": 105.35458249999999
+        "hybrid_ns": 184.6809375,
+        "jaeckel_ns": 278.73021,
+        "flashiv_ns": 160.347395,
+        "experimental_ns": 86.1090625
       },
       {
         "input": "lower_middle",
-        "hybrid_ns": 111.1869825,
-        "jaeckel_ns": 109.172395,
-        "flashiv_ns": 158.46968750000002,
-        "experimental_ns": 107.5183325
+        "hybrid_ns": 121.953645,
+        "jaeckel_ns": 120.2022925,
+        "flashiv_ns": 167.4194775,
+        "experimental_ns": 82.1027075
       },
       {
         "input": "upper_middle",
-        "hybrid_ns": 112.29041749999999,
-        "jaeckel_ns": 110.4625,
-        "flashiv_ns": 160.34552000000002,
-        "experimental_ns": 130.4544775
+        "hybrid_ns": 126.31125,
+        "jaeckel_ns": 124.183855,
+        "flashiv_ns": 169.099165,
+        "experimental_ns": 108.20281
       },
       {
         "input": "highest",
-        "hybrid_ns": 187.5356225,
-        "jaeckel_ns": 183.465625,
-        "flashiv_ns": 175.0169775,
-        "experimental_ns": 90.7944775
+        "hybrid_ns": 213.17198000000002,
+        "jaeckel_ns": 211.373435,
+        "flashiv_ns": 180.537915,
+        "experimental_ns": 90.5090625
       },
       {
         "input": "near_atm",
-        "hybrid_ns": 104.8213525,
-        "jaeckel_ns": 102.4303125,
-        "flashiv_ns": 165.251665,
-        "experimental_ns": 74.8893775
+        "hybrid_ns": 104.6543775,
+        "jaeckel_ns": 102.46729500000001,
+        "flashiv_ns": 165.9887475,
+        "experimental_ns": 56.4552075
       },
       {
         "input": "near_atm_wider",
-        "hybrid_ns": 95.28260499999999,
-        "jaeckel_ns": 93.685415,
-        "flashiv_ns": 164.1920825,
-        "experimental_ns": 111.45718500000001
+        "hybrid_ns": 97.14833250000001,
+        "jaeckel_ns": 93.703125,
+        "flashiv_ns": 162.784585,
+        "experimental_ns": 56.4675
       },
       {
         "input": "mixed_normalised",
-        "hybrid_ns": 176.9439575,
-        "jaeckel_ns": 198.07489750000002,
-        "flashiv_ns": 178.0323975,
-        "experimental_ns": 123.9423975
+        "hybrid_ns": 192.5753125,
+        "jaeckel_ns": 213.936875,
+        "flashiv_ns": 188.6697925,
+        "experimental_ns": 104.93354500000001
       },
       {
         "input": "mixed_full",
-        "hybrid_ns": 197.11125249999998,
-        "jaeckel_ns": 219.24031250000002,
-        "flashiv_ns": 200.2,
-        "experimental_ns": 140.574895
+        "hybrid_ns": 210.3418775,
+        "jaeckel_ns": 230.8121875,
+        "flashiv_ns": 210.331145,
+        "experimental_ns": 106.650105
       },
       {
         "input": "deep_otm_full",
-        "hybrid_ns": 127.86854249999999,
-        "jaeckel_ns": 127.73458500000001,
-        "flashiv_ns": 186.352605,
-        "experimental_ns": 126.676875
+        "hybrid_ns": 140.9353125,
+        "jaeckel_ns": 141.022915,
+        "flashiv_ns": 188.827295,
+        "experimental_ns": 102.0058325
       },
       {
         "input": "near_atm_short_full",
-        "hybrid_ns": 169.91281500000002,
-        "jaeckel_ns": 171.10927,
-        "flashiv_ns": 190.6085425,
-        "experimental_ns": 92.7291675
+        "hybrid_ns": 171.21083249999998,
+        "jaeckel_ns": 170.880625,
+        "flashiv_ns": 187.049375,
+        "experimental_ns": 71.1904175
       },
       {
         "input": "legacy_otm_full",
-        "hybrid_ns": 133.8733325,
-        "jaeckel_ns": 135.695,
-        "flashiv_ns": 191.051355,
-        "experimental_ns": 150.696665
+        "hybrid_ns": 148.2841675,
+        "jaeckel_ns": 147.34573,
+        "flashiv_ns": 195.43770999999998,
+        "experimental_ns": 123.23635250000001
       }
     ],
     "source_state": "Working-tree implementation identified by the provenance SHA-256 values"
