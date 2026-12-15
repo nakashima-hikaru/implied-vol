@@ -10,7 +10,11 @@ import hashlib
 
 from experimental_dispatch import restore_inline
 
-BASELINE_SHA256 = '61e04489aa1849afdbabe74273685f0b2062c436035c77c0d4bcae648f5a642f'
+# Canonical central code *after* the AS1 residual change. Prove that it
+# differs from the reviewed 61e04489... only within the independent AS1
+# block: both yield this same digest with that block excised.
+BASELINE_SHA256 = '70bb872b9f53a7358caf7625e57e4724797012d2d30d9d5fa4fc82b606cc1b2a'
+NON_AS1_SHA256 = '2bd73cccfea0d755d403075bbf0f991d2d73602c7aee5dd04f0b0fbc8f01f8c1'
 NORMAL_DEGREES = (16, 18, 18, 24)
 CONVERSION_LENGTHS = (12, 11, 9, 7, 5, 3, 1, 0, 0, 0)
 EDITS = (
@@ -157,4 +161,7 @@ def restore_central_source(source):
         source = source.replace(new, old, 1)
     assert hashlib.sha256(source.encode()).hexdigest() == BASELINE_SHA256, (
         'central arithmetic changed outside qualified edits')
+    rest = (source[:source.index('#[inline(always)]\nfn atan_tail')] +
+            source[source.index('#[inline]\nfn atm_rational'):])
+    assert hashlib.sha256(rest.encode()).hexdigest() == NON_AS1_SHA256
     return source

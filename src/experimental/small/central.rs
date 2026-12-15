@@ -227,75 +227,88 @@ pub(super) fn deferred(a: f64, b: f64) -> f64 {
     rawmul(u, c).value()
 }
 
-#[inline]
-fn atan_rel_squared(q: f64) -> f64 {
-    // Rounded degree-five Remez coefficients. The exact rational approximation
-    // and source-order rounding bounds are checked by verify_as1_atan.py.
+#[inline(always)]
+fn atan_tail(q: f64) -> f64 {
+    // atan(sqrt(q))/sqrt(q) ~= 1 + q*atan_tail(q). Keep the
+    // constant out of the rounded Horner chain (verify_as1_atan.py).
     let mut p = f64::from_bits(0xbfb6c9831b2f66d6);
     for c in [
         f64::from_bits(0x3fbc709e301f27e7),
         f64::from_bits(0xbfc24923ee7916eb),
         f64::from_bits(0x3fc999999947d463),
         f64::from_bits(0xbfd5555555554dde),
-        1.0,
     ] {
         p = fma(p, q, c);
     }
     p
 }
-#[inline]
-fn slope(h: f64, t: f64) -> f64 {
-    let x = h - t;
-    let rule: &[[[f64; 2]; 2]] = if x >= 20.0 {
-        &RULE2
+
+// Return d = y*D - 1, not the rounded Mills slope D itself. The
+// corrections are RN(sum(w_hi + w_lo) - 1) for each stored rule.
+// See scripts/verify_as1_tail.py and docs/numerics.md.
+#[inline(always)]
+fn slope(x: f64, y: f64, tt: f64) -> f64 {
+    if x >= 20.0 {
+        evaluate_rule(&RULE2, f64::from_bits(0xbd24_4118_94c1_9c79), y, tt)
     } else if x >= 12.0 {
-        &RULE1
+        evaluate_rule(&RULE1, f64::from_bits(0xbd15_8dc1_342c_3beb), y, tt)
     } else {
-        &RULE3
-    };
-    let tt = t * t;
-    let kk = fma(h, h, -tt);
+        evaluate_rule(&RULE3, f64::from_bits(0xbd48_3c68_a1f8_af19), y, tt)
+    }
+}
+
+#[inline(always)]
+fn evaluate_rule<const N: usize>(
+    rule: &[[[f64; 2]; 2]; N],
+    correction: f64,
+    y: f64,
+    tt: f64,
+) -> f64 {
+    // y*(1 + q*P)/(y - t^2 + z) - 1 =
+    // (t^2 - z + y*q*P)/(y - t^2 + z). The residuals are small
+    // even in deep tails. Independent lanes shorten the dependency chain.
+    let kk = y - tt;
     let T = 4.0 * tt;
     let mut terms = [0.0; 4];
     for (i, atom) in rule.iter().enumerate() {
         let z = atom[0][0];
         let w = atom[1][0];
-        let A = kk + z;
-        let inv = 1.0 / A;
+        let inv = 1.0 / (kk + z);
         let q = (T * z) * (inv * inv);
-        terms[i % 4] = fma(w * inv, atan_rel_squared(q), terms[i % 4]);
+        let shifted = fma(y * q, atan_tail(q), tt - z);
+        terms[i % 4] = fma(w * inv, shifted, terms[i % 4]);
     }
-    (terms[0] + terms[1]) + (terms[2] + terms[3])
+    ((terms[0] + terms[1]) + (terms[2] + terms[3])) + correction
 }
-fn frexp(x: f64) -> (f64, i32) {
-    let e = ilogb(x) + 1;
-    (scalbn(x, -e), e)
+
+#[inline(always)]
+fn frexp_normal(x: f64) -> (f64, i32) {
+    let bits = x.to_bits();
+    (
+        f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3fe0_0000_0000_0000),
+        ((bits >> 52) as i32) - 1022,
+    )
 }
-#[inline]
-fn logratio(a: f64, b: f64) -> Pair {
-    let (ma, ea) = frexp(a);
-    let (mb, eb) = frexp(b);
-    let r = ma / mb;
-    let e = fma(-r, mb, ma) / (r * mb);
-    let k = (ea - eb) as f64;
-    let c = f64::from_bits(0x3fe62e42fefa39ef);
-    let cl = f64::from_bits(0x3c7abc9e3b39803f);
-    let p = k * c;
-    rawsum(Pair::new(p, fma(k, c, -p) + k * cl), Pair::new(r.ln(), e))
-}
+
+const LOG2_HI: f64 = f64::from_bits(0x3fe6_2e42_fefa_39ef);
+const LOG2_LO: f64 = f64::from_bits(0x3c7a_bc9e_3b39_803f);
+
 #[cfg_attr(
     all(target_arch = "x86_64", not(target_feature = "fma")),
     inline(always)
 )]
 pub(super) fn balanced(a: f64, b: f64) -> f64 {
-    let lr = rawsum(
-        logratio(a, b),
-        Pair::new(
-            -f64::from_bits(0x3fed67f1c864beb5),
-            f64::from_bits(0x3c865b5a1b7ff5df),
-        ),
-    );
-    let L = 2.0 * lr.hi;
+    // Keep price and log-moneyness as exact mantissa/exponent pairs.
+    // Even a subnormal quote must retain *every* bit through the finish.
+    let (ma, ea) = frexp_normal(a);
+    let (mb, eb) = if b >= f64::MIN_POSITIVE {
+        frexp_normal(b)
+    } else {
+        let (b, e) = frexp_normal(b * 18_014_398_509_481_984.0);
+        (b, e - 54)
+    };
+    let exponent = (ea - eb) as f64;
+    let L = 2.0 * ((exponent * LOG2_HI + (ma / mb).ln()) - f64::from_bits(0x3fed67f1c864beb5));
     if !(L > 70.0) {
         return f64::NAN;
     }
@@ -311,28 +324,54 @@ pub(super) fn balanced(a: f64, b: f64) -> f64 {
     if !(h - t >= 7.0 && a >= 1e-100 && h <= 40.0 && t <= 0.7) {
         return f64::NAN;
     }
-    let D = slope(h, t);
+    // The seed only chooses the evaluation point. Work in y, not in
+    // the square of the rounded h: t^2 = A/y and target = mb*y*sqrt(y).
     let Al = fma(a / 2.0, a / 2.0, -A);
-    let t2 = A / y;
-    let t2l = (fma(-t2, y, A) + Al) / y;
-    let g = rawsum(
-        rawsum(rawsum(lr, Pair::from((D / h).ln())), Pair::from(-0.5 * y)),
-        Pair::new(-0.5 * t2, -0.5 * t2l),
-    );
-    let gv = g.value();
-    let p = -0.5 / (y * D);
-    let l = -0.5 + (t2 - 3.0) / (2.0 * y);
-    let lp = (1.5 - t2) / (y * y);
+    let iy = 1.0 / y;
+    let t2 = A * iy;
+    let t2l = (fma(-t2, y, A) + Al) * iy;
+    let d = slope(h - t, y, t2);
+    let yh = y * h;
+    let yhl = fma(-0.5 * h, fma(h, h, -y), fma(y, h, -yh));
+    let target = mb * yh;
+    let low = fma(mb, yhl, fma(mb, yh, -target));
+    // With k = ea - eb, price/b = (1+d)*value/target. Move 20
+    // powers of two out of the exponential so density::parts receives
+    // a small negative exponent. sh - y/2 is exact by Sterbenz.
+    let scale = exponent - 20.0;
+    let sh = scale * LOG2_HI;
+    let sl = fma(scale, LOG2_HI, -sh) + scale * LOG2_LO;
+    let hi = sh - 0.5 * y;
+    let e = hi - 0.5 * t2;
+    let exponent = Pair::new(e, ((hi - e) - 0.5 * t2) + (sl - 0.5 * t2l));
+    let (gaussian, power) = density::parts(exponent);
+    let value = rawmul(gaussian, Pair::from(ma * (1_048_576.0 * power)));
+    // log(price/b) = 2 atanh((price-b)/(price+b)). Subtract the
+    // leading parts *before* rounding the small slope correction.
+    let difference = (value.hi - target) + fma(value.hi, d, fma(value.lo, d, value.lo) - low);
+    let z = difference / (2.0 * target + difference);
+    let z2 = z * z;
+    let gv = (2.0 * z) * fma(fma(1.0 / 5.0, z2, 1.0 / 3.0), z2, 1.0);
+    // One fourth-order Householder step in y for g = log(price/b).
+    // p = g', H = g''/g', H3 = g'''/g'.
+    let p = -0.5 / (1.0 + d);
+    let l = fma(0.5 * iy, t2 - 3.0, -0.5);
+    let lp = (1.5 - t2) * (iy * iy);
     let H = l - p;
     let H3 = fma(H, l - 2.0 * p, lp);
-    let n = -gv / p;
-    let dy = n * (1.0 + 0.5 * H * n) / (1.0 + n * (H + H3 * n / 6.0));
-    let Y = rawsum(Pair::from(y), Pair::from(dy));
-    let hh = Y.hi.sqrt();
-    let hl = (fma(-hh, hh, Y.hi) + Y.lo) / (2.0 * hh);
-    let s = a / hh;
-    let sl = (fma(-s, hh, a) - s * hl) / hh;
-    s + sl
+    let n = 2.0 * (1.0 + d) * gv;
+    let dy = n * fma(0.5 * H, n, 1.0) / fma(n, fma(H3 / 6.0, n, H), 1.0);
+    // Recover a/sqrt(y+dy) from a/h and the residual of h^2.
+    // |w| < 0.00013, so the binomial through w^4 suffices.
+    let s = 2.0 * t;
+    let sl = fma(-s, h, a) / h;
+    let w = (dy - fma(h, h, -y)) * iy;
+    let p = fma(
+        fma(fma(35.0 / 128.0, w, -5.0 / 16.0), w, 3.0 / 8.0),
+        w,
+        -0.5,
+    );
+    s + fma(s * w, p, sl)
 }
 
 #[cfg_attr(

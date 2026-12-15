@@ -179,9 +179,11 @@ inputs include very ill-conditioned near-cap inversions and do not
 represent their frequency in practice. The six original adjacent-price
 streams (1,100,000 **quotes**) went from two one-ULP declines to zero;
 an additional 198,000 quotes at the half-cap seam went from five to zero.
-**Not globally monotone:** a separate probe still finds a one-ULP decline
-in the unchanged AS1 route, e.g. `a=9.891304723403112`, from the predecessor
-of `beta=2.0140255495267617e-16` to that beta.
+That change left a one-ULP decline in the separate AS1 route, e.g.
+`a=9.891304723403112`, from the predecessor of `beta=2.0140255495267617e-16`
+to that beta. The subsequent [centered AS1 correction](experimental-as1.md)
+fixes this example and all observed reversals in the recorded sweeps.
+This is not a proof of global monotonicity.
 
 ```sh
 git worktree add --detach ../iv-dispatch b605ce9

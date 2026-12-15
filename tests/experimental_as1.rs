@@ -6,8 +6,8 @@
 //! These finite checks enforce the existing `rho_J < 1` core contract.
 #![cfg(feature = "experimental")]
 
-use implied_vol::ImpliedBlackVolatilityNormalised;
 use implied_vol::solver::{BlackSolver, Experimental};
+use implied_vol::{ImpliedBlackVolatility, ImpliedBlackVolatilityNormalised};
 
 struct Reference {
     name: &'static str,
@@ -169,4 +169,58 @@ fn independent_roots_cover_as1_seed_and_routing_changes() {
             assert_eq!(public.to_bits(), direct.to_bits(), "{}: x={x}", r.name);
         }
     }
+}
+
+// Each upper price used to return one ULP less than its predecessor.
+// Include the AS1 guard, rule transitions, powers of two and a subnormal quote.
+#[test]
+fn adjacent_prices_do_not_reverse_in_the_tail() {
+    let check = |price: f64, solve: &dyn Fn(f64) -> f64| {
+        let mut last = 0.0;
+        for bits in price.to_bits() - 32..=price.to_bits() + 32 {
+            let b = f64::from_bits(bits);
+            let current = solve(b);
+            assert!(current > 0.0 && current.is_finite());
+            assert!(current >= last, "{b:e}: {last:e} -> {current:e}");
+            last = current;
+        }
+    };
+
+    for (a, price) in [
+        (9.891304723403112, 2.0140255495267617e-16),
+        (4.3343396467100685, 3.4748989695305206e-17),
+        (7.378676754722014, 7.494709143137831e-50),
+        (3.7071683120835255, 3.1897630626209755e-110),
+        (4.1543174579363376, 9.495567745759799e-66),
+        (9.426905132949294, 3.952627004824237e-35),
+        (7.944651377568773, 1.39749211535161e-308),
+        (2.3982748785267903e-47, 1.2519487042208589e-89),
+        (0.46302874248780546, 7.269728689983095e-17),
+        (9.588825147463877, 1.5681036276342745e-15),
+        (7.150405855006512, 2.272092461416024e-36),
+        (1.2933698069332022, 4.618185854088732e-92),
+    ] {
+        check(price, &|b| {
+            ImpliedBlackVolatilityNormalised::builder()
+                .log_moneyness(a)
+                .normalised_price(b)
+                .build()
+                .unwrap()
+                .calculate_with::<Experimental>()
+                .unwrap()
+        });
+    }
+
+    check(2.2367899650368196e+170, &|b| {
+        ImpliedBlackVolatility::builder()
+            .forward(1.6832469065041814e+189)
+            .strike(1.6605119675137116e+193)
+            .option_price(b)
+            .expiry(1.0)
+            .is_call(true)
+            .build()
+            .unwrap()
+            .calculate_with::<Experimental>()
+            .unwrap()
+    });
 }
